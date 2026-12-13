@@ -22,13 +22,13 @@ SECRET_PATTERN = re.compile(
 )
 async def run_tests(args: dict[str, Any]) -> dict[str, Any]:
     command = [
-        str(SANDBOX_DIR / ".venv" / "bin" / "python"),
+        str(SANDBOX / ".venv" / "bin" / "python"),
         "-m", "pytest", "-q", "--disable-warnings", "--tb=short",
     ]
     try:
         result = subprocess.run(
             command,
-            cwd=SANDBOX_DIR,
+            cwd=SANDBOX,
             env={
                 "PATH": os.environ["PATH"],
                 "JWT_SECRET_KEY": "test-secret",
@@ -60,7 +60,7 @@ async def run_tests(args: dict[str, Any]) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}]}
 
 
-def scan_secrets(root: Path) -> list[dict]:
+def find_secrets(root: Path) -> list[dict]:
     findings = []
     for path in root.rglob("*.py"):
         text = path.read_text(encoding="utf-8")
@@ -82,7 +82,7 @@ def scan_secrets(root: Path) -> list[dict]:
     {},
 )
 async def scan_secrets_tool(args):
-    finding = scan_secrets(SANDBOX)
+    finding = find_secrets(SANDBOX)
     text = json.dumps(finding, indent=2) if finding else "No hard-coded secrets found."
     return {
         "content": [
@@ -93,4 +93,4 @@ async def scan_secrets_tool(args):
         ]
     }
 
-review_server = create_sdk_mcp_server(name="review", tools=[scan_secrets_tool])
+review_server = create_sdk_mcp_server(name="review", tools=[scan_secrets_tool, run_tests])

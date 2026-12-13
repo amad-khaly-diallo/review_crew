@@ -12,7 +12,7 @@ async def run_agent():
     options = ClaudeAgentOptions(
         model="haiku",
         cwd=SANDBOX,
-        allowed_tools=["Read", "Grep", "Glob", "mcp__review__scan_secrets"],
+        allowed_tools=["Read", "Grep", "Glob", "mcp__review__scan_secrets", "mcp__review__run_tests"],
         disallowed_tools=["Bash"],
         permission_mode="dontAsk",
         max_turns=5,
@@ -21,7 +21,7 @@ async def run_agent():
 
     )
     
-    async for message in query(prompt="Use the scan_secrets tool and tell me what it found.", options=options):
+    async for message in query(prompt="Run the project's tests and tell me how many passed and how many crashed", options=options):
         if isinstance(message, AssistantMessage):
             for block in message.content:
                 if isinstance(block, TextBlock):
