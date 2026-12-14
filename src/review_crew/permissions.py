@@ -13,4 +13,6 @@ async def ask_before_running(
         if answer.strip().lower() == "y":
             return PermissionResultAllow()
         return PermissionResultDeny(message="The user refused to run the tests.")
+    if tool_name == "StructuredOutput":
+        return PermissionResultAllow()
     return PermissionResultDeny(message=f"Tool {tool_name} is not allowed.")

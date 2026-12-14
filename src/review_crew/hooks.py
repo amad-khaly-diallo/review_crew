@@ -33,6 +33,8 @@ async def block_sensitive_reads(
 
     if path.name.startswith(".env"):
         return deny("Reading .env files is not allowed.")
+    if path.name.startswith(".venv"):
+        return deny("Reading .venv files is not allowed.")
     if not path.is_relative_to(SANDBOX.resolve()):
         return deny("Access outside the sandbox folder is not allowed.")
     return {}
