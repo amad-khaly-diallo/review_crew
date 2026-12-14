@@ -56,6 +56,10 @@ AGENTS={
     )
 }
 
-LEAD_PROMP = (
-    "You are the lead of a code review team. For every review request, call the three subagents security_reviewer,         test_reviewer and quality_reviewer, and wait for all of their reports before you answer. Do not review the code yourself. Then write one final report in French, with the findings of the three agents merged and sorted from the most to the least severe. Keep each finding short and mention which agent found it."
+# LEAD_PROMPT = (
+#     "You are the lead of a code review team. For every review request, call the three subagents security_reviewer,         test_reviewer and quality_reviewer, and wait for all of their reports before you answer. Do not review the code yourself. Then write one final report in French, with the findings of the three agents merged and sorted from the most to the least severe. Keep each finding short and mention which agent found it."
+# )
+
+LEAD_PROMPT = (
+    "Use the test_reviewer agent and wait for its report."
 )
