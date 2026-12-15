@@ -2,24 +2,24 @@ import asyncio
 from datetime import datetime
 from pathlib import Path
 import sys
+import argparse
 from claude_agent_sdk import ClaudeAgentOptions, AssistantMessage, HookMatcher, ResultMessage, ClaudeSDKClient, TextBlock
 
-from review_crew.tools import review_server
+from review_crew.tools import make_review_server
 from review_crew.sub_agents import AGENTS, LEAD_PROMPT
-from review_crew.hooks import block_sensitive_reads, log_tool_use
+from review_crew.hooks import make_block_sensitive_reads, log_tool_use
 from review_crew.permissions import ask_before_running
 from review_crew.report import Report
 
 
-SANDBOX = Path(__file__).parents[2] / "sandbox"
 REPORTS_DIR = Path(__file__).resolve().parents[2] / "reports"
 
-async def run_agent(resume_id: str | None = None):
+async def run_agent(target: Path, resume_id: str | None = None):
     
     options = ClaudeAgentOptions(
         system_prompt=LEAD_PROMPT,
         model="haiku",
-        cwd=SANDBOX,
+        cwd=target,
         allowed_tools=["Read", "Grep", "Glob", "Agent", "mcp__review__scan_secrets"],
         disallowed_tools=["Bash", "Write", "Edit", "NotebookEdit"],
         permission_mode="default",
@@ -27,12 +27,12 @@ async def run_agent(resume_id: str | None = None):
         output_format={"type": "json_schema", "schema": Report.model_json_schema()},
         max_turns=10,
         max_budget_usd=0.60,
-        mcp_servers={"review": review_server},
+        mcp_servers={"review": make_review_server(target)},
         agents=AGENTS,
         resume=resume_id,
         hooks={
             "PreToolUse": [
-                HookMatcher(matcher="Read|Grep|Glob", hooks=[block_sensitive_reads])
+                HookMatcher(matcher="Read|Grep|Glob", hooks=[make_block_sensitive_reads(target)])
             ],
             "PostToolUse": [
                 HookMatcher(hooks=[log_tool_use])
@@ -89,8 +89,19 @@ async def prompt_stream(text: str):
     }
 
 def main() -> None:
-    resume_id = sys.argv[1] if len(sys.argv) > 1 else None
-    asyncio.run(run_agent(resume_id))
+    parser = argparse.ArgumentParser(
+        prog="review-crew",
+        description="Review a project with a team of read-only Claude agents.",
+    )
+    parser.add_argument("path", help="folder to review, for example ./sandbox")
+    parser.add_argument("--resume", metavar="SESSION_ID", help="reopen a previous session instead of running a new review")
+    args = parser.parse_args()
+
+    target = Path(args.path).resolve()
+    if not target.is_dir():
+        parser.error(f"{target} is not a folder")
+
+    asyncio.run(run_agent(target, args.resume))
 
 
 if __name__ == "__main__":

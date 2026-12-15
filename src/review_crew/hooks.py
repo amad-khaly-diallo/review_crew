@@ -2,7 +2,6 @@ from pathlib import Path
 import json
 from datetime import datetime, timezone
 from claude_agent_sdk import HookContext, HookInput, HookJSONOutput
-from review_crew.tools import SANDBOX
 
 
 def deny(reason: str) -> HookJSONOutput:
@@ -14,30 +13,35 @@ def deny(reason: str) -> HookJSONOutput:
         }
     }
 
+def make_block_sensitive_reads(root: Path):
+    """Build a PreToolUse hook that only allows reads inside `root`."""
+    root = root.resolve()
 
-async def block_sensitive_reads(
-    input_data: HookInput, tool_use_id: str | None, context: HookContext
-) -> HookJSONOutput:
-    if input_data["hook_event_name"] != "PreToolUse":
+    async def block_sensitive_reads(
+        input_data: HookInput, tool_use_id: str | None, context: HookContext
+    ) -> HookJSONOutput:
+        if input_data["hook_event_name"] != "PreToolUse":
+            return {}
+        tool_input = input_data["tool_input"]
+        # Read gives "file_path", Grep and Glob give "path" (may be missing)
+        raw_path = tool_input.get("file_path") or tool_input.get("path")
+        if raw_path is None:
+            return {}
+
+        path = Path(raw_path)
+        if not path.is_absolute():
+            path = root / path  # relative paths start from the reviewed folder (cwd)
+        path = path.resolve()  # removes ".." and follows symlinks
+
+        if path.name.startswith(".env"):
+            return deny("Reading .env files is not allowed.")
+        if path.name.startswith(".venv"):
+            return deny("Reading .venv files is not allowed.")
+        if not path.is_relative_to(root):
+            return deny("Access outside the reviewed folder is not allowed.")
         return {}
-    tool_input = input_data["tool_input"]
-    # Read gives "file_path", Grep and Glob give "path" (may be missing)
-    raw_path = tool_input.get("file_path") or tool_input.get("path")
-    if raw_path is None:
-        return {}
 
-    path = Path(raw_path)
-    if not path.is_absolute():
-        path = SANDBOX / path  # relative paths start from the sandbox (cwd)
-    path = path.resolve()  # removes ".." and follows symlinks
-
-    if path.name.startswith(".env"):
-        return deny("Reading .env files is not allowed.")
-    if path.name.startswith(".venv"):
-        return deny("Reading .venv files is not allowed.")
-    if not path.is_relative_to(SANDBOX.resolve()):
-        return deny("Access outside the sandbox folder is not allowed.")
-    return {}
+    return block_sensitive_reads
 
 
 AUDIT_FILE = Path(__file__).resolve().parents[2] / "audit.jsonl"
