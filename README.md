@@ -1,0 +1,135 @@
+# review-crew
+
+Une équipe d'agents Claude relit un projet Python en lecture seule et rend un rapport classé par gravité.
+
+C'est un projet d'apprentissage construit avec le Claude Agent SDK pour Python. Ce n'est pas un produit.
+
+## Le problème
+
+Un seul agent à qui l'on demande de tout relire mélange les sujets. Il commence par la sécurité, dérive vers le style, oublie les tests. Chaque fichier lu reste dans son contexte, qui se remplit vite. À la fin, il a moins de place pour raisonner sur ce qu'il a trouvé.
+
+Un agent généraliste a aussi souvent accès à un shell. Il peut alors lancer n'importe quelle commande dans le projet relu, y compris une commande qui modifie ou supprime des fichiers.
+
+## La solution
+
+Le travail est découpé entre un lead et trois sous-agents. Chaque sous-agent a un seul sujet, ses propres outils et son propre contexte. Le lead ne reçoit que leurs conclusions.
+
+Le lead (`LEAD_PROMPT` dans `sub_agents.py`) ne relit pas le code lui-même. Il appelle les trois sous-agents, attend leurs rapports, fusionne les findings, retire les doublons et rend un rapport structuré. Le résumé et les champs `problem` et `fix` sont rédigés en français.
+
+Les trois sous-agents sont définis dans le dictionnaire `AGENTS` :
+
+| Sous-agent | Ce qu'il cherche | Outils |
+|---|---|---|
+| `security_reviewer` | secrets codés en dur, injection SQL, authentification ou JWT fragiles, routes sans contrôle d'accès | `Read`, `Grep`, `Glob`, `scan_secrets` |
+| `test_reviewer` | lance la suite de tests, puis cherche les routes et fonctions publiques sans test | `Read`, `Grep`, `Glob`, `run_tests` |
+| `quality_reviewer` | code dupliqué, fonctions trop longues, noms flous, erreurs non gérées, code mort, conditions de bord | `Read`, `Grep`, `Glob` |
+
+Tous les agents utilisent le modèle `haiku` pour garder un coût bas.
+
+Deux outils maison sont exposés par un serveur MCP en processus, nommé `review` (`make_review_server` dans `tools.py`) :
+
+- `scan_secrets` parcourt les fichiers `.py` du projet (hors `.venv`) avec une expression régulière et liste les affectations suspectes de `password`, `secret`, `api_key` ou `token` à une chaîne littérale.
+- `run_tests` lance `pytest` avec le Python du `.venv` du projet relu et renvoie le code de sortie et les 40 dernières lignes de la sortie.
+
+Le rapport suit le modèle Pydantic `Report` de `report.py` : un `summary` et une liste de `Finding` avec `severity` (`critical`, `high`, `medium`, `low`), `category` (`security`, `tests`, `quality`), `file`, `line`, `problem` et `fix`.
+
+## La boucle
+
+```mermaid
+flowchart TD
+    CMD["uv run review-crew dossier"] --> LEAD["Lead (LEAD_PROMPT)"]
+
+    LEAD -->|Agent| SEC[security_reviewer]
+    LEAD -->|Agent| TST[test_reviewer]
+    LEAD -->|Agent| QUA[quality_reviewer]
+
+    SEC --> SCAN["MCP scan_secrets"]
+    TST --> CAN{"can_use_tool<br/>ask_before_running"}
+    CAN -->|"l'humain répond y"| RUN["MCP run_tests"]
+    CAN -->|refus| TST
+
+    SEC --> PRE
+    TST --> PRE
+    QUA --> PRE
+    PRE{"Hook PreToolUse<br/>block_sensitive_reads<br/>(Read, Grep, Glob)"} -->|autorisé| FILES["Fichiers du dossier relu"]
+    PRE -->|refusé| DENY["Lecture bloquée"]
+
+    SCAN --> POST
+    RUN --> POST
+    FILES --> POST
+    POST["Hook PostToolUse<br/>log_tool_use"] --> AUDIT[("audit.jsonl")]
+
+    SEC -->|conclusions| LEAD
+    TST -->|conclusions| LEAD
+    QUA -->|conclusions| LEAD
+
+    LEAD --> REPORT["Rapport structuré (Report)<br/>reports/report-AAAAMMJJ-HHMMSS.json"]
+    REPORT --> QA["Questions de suivi<br/>(ClaudeSDKClient)"]
+```
+
+## Les garde-fous
+
+Lecture seule. Les options du lead (`run_agent` dans `main.py`) interdisent `Bash`, `Write`, `Edit` et `NotebookEdit`. Les outils autorisés sont `Read`, `Grep`, `Glob`, `Agent` et `mcp__review__scan_secrets`. Le dossier relu sert de répertoire de travail (`cwd`).
+
+Hook de blocage des lectures sensibles. `make_block_sensitive_reads` dans `hooks.py` construit un hook `PreToolUse` branché sur `Read|Grep|Glob`. Il résout le chemin demandé, puis refuse les fichiers dont le nom commence par `.env` ou `.venv` et tout chemin situé hors du dossier relu.
+
+Journal d'audit. Le hook `PostToolUse` `log_tool_use` ajoute une ligne JSON dans `audit.jsonl`, à la racine de ce dépôt, après chaque appel d'outil. La ligne contient l'heure, l'agent (`lead` par défaut), le nom de l'outil, ses arguments et la taille de la réponse. Le contenu de la réponse n'est pas enregistré. Le fichier est ignoré par git.
+
+Validation humaine avant `run_tests`. `run_tests` ne figure pas dans les outils autorisés, donc chaque appel passe par le callback `can_use_tool`, ici `ask_before_running` dans `permissions.py`. Il pose la question dans le terminal. Il faut taper `y` pour accepter. Toute autre réponse refuse. Le callback laisse passer `StructuredOutput`, qui sert à rendre le rapport, et refuse tout autre outil non prévu.
+
+Plafonds. Le lead est limité à `max_turns=10` et `max_budget_usd=0.60`. Le `security_reviewer` a en plus `maxTurns=8`. `run_tests` coupe `pytest` après 30 secondes. Il lance `pytest` avec un environnement réduit : `PATH` plus deux variables de test fixes, sans le reste de vos variables d'environnement.
+
+## Lancer le projet
+
+Il faut Python 3.13 ou plus et [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv sync
+export ANTHROPIC_API_KEY=...
+```
+
+La cible peut être n'importe quel projet Python qui a un `.venv` à sa racine avec `pytest` installé, et une suite de tests.
+
+```bash
+uv run review-crew chemin/vers/le/projet
+```
+
+Pendant la relecture, le terminal demande l'accord avant de lancer les tests. À la fin, le résumé s'affiche, puis les findings triés du plus grave au moins grave. Le rapport complet est enregistré dans `reports/report-AAAAMMJJ-HHMMSS.json`. L'identifiant de session est écrit dans `reports/last-session.txt`.
+
+Après le rapport, la même session `ClaudeSDKClient` reste ouverte. Vous pouvez poser des questions de suivi sur le rapport. Une ligne vide termine la session.
+
+Pour rouvrir une session plus tard sans relancer de relecture :
+
+```bash
+uv run review-crew chemin/vers/le/projet --resume "$(cat reports/last-session.txt)"
+```
+
+Avec `--resume`, le programme passe directement aux questions de suivi.
+
+## Évaluation
+
+Pour mesurer la qualité des relectures, 5 bugs ont été plantés dans un projet de test. Ce projet vit dans `sandbox/`, qui n'est pas versionné. Les bugs attendus sont décrits dans `evals/expected.json` : deux en sécurité (une injection SQL, un mot de passe codé en dur), un en tests (une route sans test), deux en qualité (une erreur de condition de bord, une exception avalée).
+
+`evals/score.py` lit un rapport et compte un bug comme trouvé si un finding vérifie trois conditions : son chemin de fichier se termine par celui attendu, sa catégorie est la bonne, et son texte (`problem` et `fix`) contient au moins un des mots-clés listés.
+
+```bash
+uv run python evals/score.py reports/report-AAAAMMJJ-HHMMSS.json
+```
+
+Score du dernier rapport (`reports/report-20261215-162347.json`) : **4/5**. Le bug manqué est l'erreur de condition de bord.
+
+Ce chiffre est à prendre avec prudence :
+
+- 5 bugs, c'est très peu. Un bug de plus ou de moins change le score de 20 points.
+- La correspondance par mots-clés est fragile. Un finding juste mais formulé autrement compte comme manqué. Un finding vague qui contient le bon mot compte comme trouvé.
+- Les prompts ont été ajustés en regardant ces mêmes bugs. Le prompt du `quality_reviewer` mentionne par exemple les conditions de bord. Le score risque donc de surestimer ce que l'équipe trouverait sur un autre projet.
+- Une seule exécution ne dit rien de la variance d'une relecture à l'autre.
+
+## Limites connues
+
+- `run_tests` suppose `.venv/bin/python` dans le dossier relu, donc un chemin de type Linux ou macOS. Sans ce `.venv`, l'outil renvoie une erreur.
+- `run_tests` fixe `JWT_SECRET_KEY` et `DATABASE_URL` pour les besoins du projet de test. Un autre projet peut demander d'autres variables.
+- Le hook compare le nom du fichier visé, pas chaque dossier du chemin. Un fichier situé dans `.venv/` n'est pas bloqué par la règle `.venv`. Un `Grep` ou un `Glob` sans chemin n'est pas filtré.
+- `scan_secrets` ne lit que les fichiers `.py` et ne reconnaît que des affectations simples. Un fichier qui n'est pas en UTF-8 fait échouer l'outil.
+- Avec un budget de 0,60 dollar et 10 tours, une relecture d'un gros projet peut s'arrêter avant le rapport. Le programme affiche alors `No structured report received`.
+- `audit.jsonl` grossit à chaque exécution et n'est jamais purgé.
