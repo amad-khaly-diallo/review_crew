@@ -1,8 +1,8 @@
 import asyncio
-
+from datetime import datetime
 from pathlib import Path
 
-from claude_agent_sdk import ClaudeAgentOptions, AssistantMessage, HookMatcher, ResultMessage, query, TextBlock
+from claude_agent_sdk import ClaudeAgentOptions, AssistantMessage, HookMatcher, ResultMessage, ClaudeSDKClient, TextBlock
 
 from review_crew.tools import review_server
 from review_crew.sub_agents import AGENTS, LEAD_PROMPT
@@ -12,8 +12,10 @@ from review_crew.report import Report
 
 
 SANDBOX = Path(__file__).parents[2] / "sandbox"
+REPORTS_DIR = Path(__file__).resolve().parents[2] / "reports"
 
 async def run_agent():
+    
     options = ClaudeAgentOptions(
         system_prompt=LEAD_PROMPT,
         model="haiku",
@@ -37,23 +39,28 @@ async def run_agent():
         }
     )
     
-    async for message in query(
-            prompt=prompt_stream("Review the project. The test_reviewer must run the test suite with run_tests."),
-            options=options
-        ):
-        
-        SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
-        
-        if isinstance(message, ResultMessage):
-            if message.is_error or not message.structured_output:
-                print("No structured report received:", message.subtype)
-            else:
-                report = Report.model_validate(message.structured_output)
-                print(report.summary)
-                for finding in sorted(report.findings, key=lambda f: SEVERITY_ORDER[f.severity]):
-                    location = f"{finding.file}:{finding.line}" if finding.line else finding.file
-                    print(f"[{finding.severity}] ({finding.category}) {location}\n  {finding.problem}\n  Fix: {finding.fix}")
-        
+    SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+
+    async with ClaudeSDKClient(options=options) as client:
+        await client.query("Review the project. The test_reviewer must run the test suite with run_tests.")
+
+        async for message in client.receive_response():
+            if isinstance(message, ResultMessage):
+                if message.is_error or not message.structured_output:
+                    print("No structured report received:", message.subtype)
+                else:
+                    report = Report.model_validate(message.structured_output)
+                    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+                    (REPORTS_DIR / f"report-{stamp}.json").write_text(
+                        report.model_dump_json(indent=2), encoding="utf-8"
+                    )
+                    print(report.summary)
+                    for finding in sorted(report.findings, key=lambda f: SEVERITY_ORDER[f.severity]):
+                        location = f"{finding.file}:{finding.line}" if finding.line else finding.file
+                        print(f"[{finding.severity}] ({finding.category}) {location}\n  {finding.problem}\n  Fix: {finding.fix}")
+                        
+
+
 
 async def prompt_stream(text: str):
     yield {

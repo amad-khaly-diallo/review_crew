@@ -1,0 +1,229 @@
+{
+  "summary": "Revue du projet sandbox (API FastAPI de réservation de terrains). Point bloquant : la suite de tests ne tourne pas. run_tests a échoué à la collecte (code 4), donc 0 test sur 11 exécuté, à cause d'un NameError dans routers/courts.py et routers/bookings.py, qui empêche aussi l'application de démarrer. Une injection SQL non authentifiée existe sur GET /courts/search, et un mot de passe admin est codé en dur dans security.py. Les autres points concernent les routes non testées, la double réservation, la gestion d'erreurs (emails avalés, erreurs non journalisées, migrations) et la qualité du code. Doublons fusionnés : l'injection SQL, les NameError et la double réservation étaient signalés par plusieurs agents.",
+  "findings": [
+    {
+      "severity": "critical",
+      "category": "security",
+      "file": "routers/courts.py",
+      "line": 63,
+      "problem": "Injection SQL non authentifiée : le paramètre name de GET /courts/search est interpolé dans text(f\"... ILIKE '%{name}%'\").",
+      "fix": "Utiliser une requête paramétrée (text avec :name et un dictionnaire de paramètres) ou l'ORM : select(CourtDB).where(CourtDB.name.ilike(f\"%{name}%\")). Ajouter une longueur maximale sur name."
+    },
+    {
+      "severity": "critical",
+      "category": "quality",
+      "file": "routers/courts.py",
+      "line": 58,
+      "problem": "NameError à l'import : Session, get_session et text ne sont pas importés. main.py ne démarre pas et la collecte pytest échoue (0 test sur 11 exécuté).",
+      "fix": "Importer text depuis sqlalchemy et utiliser SessionDep déjà défini dans database.py, ou supprimer le SQL brut (voir l'injection SQL)."
+    },
+    {
+      "severity": "critical",
+      "category": "quality",
+      "file": "routers/bookings.py",
+      "line": 44,
+      "problem": "NameError à l'import dans cancel_booking : Session, Depends, get_session, User et get_current_user ne sont pas importés. Les annotations sont évaluées à la définition, donc le routeur ne se charge pas.",
+      "fix": "Remplacer la signature par session: SessionDep et current_user: CurrentUser comme dans create_booking, puis retourner une réponse 204 explicite."
+    },
+    {
+      "severity": "high",
+      "category": "security",
+      "file": "security.py",
+      "line": 56,
+      "problem": "Mot de passe administrateur codé en dur (ADMIN_PASSWORD = \"Adm1n-Club-2024!\") et comparé sans temps constant. Le secret reste dans l'historique git.",
+      "fix": "Supprimer la constante et la fonction is_admin_password (inutilisée), charger le secret depuis Settings/variable d'environnement, comparer avec hmac.compare_digest, et changer le mot de passe exposé."
+    },
+    {
+      "severity": "medium",
+      "category": "security",
+      "file": "routers/auth.py",
+      "line": 27,
+      "problem": "Aucune protection contre le brute force sur POST /auth/login : pas de limitation de débit ni de verrouillage.",
+      "fix": "Ajouter une limitation de débit par IP et par compte (par exemple slowapi) ou un verrouillage temporaire après plusieurs échecs."
+    },
+    {
+      "severity": "low",
+      "category": "security",
+      "file": "security.py",
+      "line": 27,
+      "problem": "Gestion JWT perfectible : pas de longueur minimale pour la clé jwt_secret_key (config.py ligne 7), pas de claims iat/iss/aud, pas de révocation des jetons. HS256 est bien fixé à la vérification.",
+      "fix": "Valider au démarrage une clé d'au moins 32 octets, ajouter iat, iss et aud, et prévoir une révocation (token_version en base)."
+    },
+    {
+      "severity": "medium",
+      "category": "security",
+      "file": "data.py",
+      "line": 26,
+      "problem": "Double réservation possible : is_slot_taken puis l'insertion ne sont pas atomiques, et aucune contrainte en base n'empêche deux réservations simultanées sur le même créneau.",
+      "fix": "Ajouter une contrainte d'exclusion PostgreSQL sur (court_id, day, tsrange(start_hour, start_hour + duration)) ou verrouiller la ligne du terrain (SELECT ... FOR UPDATE). Intercepter IntegrityError et répondre 409."
+    },
+    {
+      "severity": "low",
+      "category": "security",
+      "file": "tests/test_auth.py",
+      "line": 7,
+      "problem": "Identifiants de test en dur (mot de passe secret123 et e-mail amad@example.com) dans test_auth.py et test_booking.py.",
+      "fix": "Lire ces valeurs depuis des variables d'environnement de test ou les générer à chaque exécution."
+    },
+    {
+      "severity": "high",
+      "category": "quality",
+      "file": "routers/courts.py",
+      "line": 45,
+      "problem": "Route GET /{court_id} déclarée avant GET /search : /courts/search est capturée par get_court et renvoie 422 au lieu de la recherche.",
+      "fix": "Déclarer /search avant /{court_id}, ou typer court_id dans le chemin pour que la route ne capture pas search."
+    },
+    {
+      "severity": "high",
+      "category": "tests",
+      "file": "routers/bookings.py",
+      "line": 44,
+      "problem": "DELETE /bookings/{booking_id} n'a aucun test : ni annulation réussie (204), ni refus pour une réservation d'un autre utilisateur, ni 404 pour un id inexistant.",
+      "fix": "Ajouter ces trois cas de test, après correction du NameError."
+    },
+    {
+      "severity": "high",
+      "category": "tests",
+      "file": "routers/auth.py",
+      "line": 41,
+      "problem": "GET /auth/me n'a aucun test, ni avec jeton valide (200 et e-mail renvoyé), ni sans jeton (401).",
+      "fix": "Ajouter un test avec auth_headers et un test sans jeton attendant 401."
+    },
+    {
+      "severity": "high",
+      "category": "quality",
+      "file": "migrations/versions/cc28913f0338_add_user_id_to_bookings.py",
+      "line": 24,
+      "problem": "add_column('bookings', 'user_id', nullable=False) sans valeur par défaut échoue dès qu'il existe des réservations.",
+      "fix": "Ajouter la colonne nullable, la remplir (par exemple avec un utilisateur de rattachement), puis passer en NOT NULL dans la même migration."
+    },
+    {
+      "severity": "high",
+      "category": "quality",
+      "file": "emails.py",
+      "line": 14,
+      "problem": "Erreurs d'envoi d'e-mail avalées silencieusement (except Exception: pass). La connexion SMTP est hors du try, donc son échec remonte alors que l'échec d'envoi est masqué.",
+      "fix": "Journaliser avec logging.exception, limiter le except à smtplib.SMTPException et OSError, et traiter la connexion dans le même bloc."
+    },
+    {
+      "severity": "medium",
+      "category": "tests",
+      "file": "routers/courts.py",
+      "line": 45,
+      "problem": "GET /courts/{court_id} et GET /courts/{court_id}/quote n'ont aucun test, y compris le 404 pour un id inconnu et les bornes de hours (1 à 4).",
+      "fix": "Tester un terrain existant (200), un id inconnu (404), le total pour 1 et 4 heures, puis hours 0 et 5 (422)."
+    },
+    {
+      "severity": "medium",
+      "category": "tests",
+      "file": "routers/courts.py",
+      "line": 26,
+      "problem": "list_courts n'est testé que par le filtre sport. Les filtres indoor, max_price et les bornes limit et offset ne sont pas couverts.",
+      "fix": "Ajouter des tests pour indoor, max_price, offset, et limit hors bornes (422)."
+    },
+    {
+      "severity": "low",
+      "category": "tests",
+      "file": "main.py",
+      "line": 38,
+      "problem": "GET / n'est pas testé (seul /health l'est).",
+      "fix": "Ajouter un test vérifiant le code 200 et le contenu attendu."
+    },
+    {
+      "severity": "low",
+      "category": "tests",
+      "file": "emails.py",
+      "line": 7,
+      "problem": "send_booking_confirmation n'est testée que via monkeypatch : le corps de la fonction n'est jamais exécuté.",
+      "fix": "Ajouter un test unitaire qui vérifie l'appel d'envoi avec un transport simulé."
+    },
+    {
+      "severity": "medium",
+      "category": "quality",
+      "file": "main.py",
+      "line": 33,
+      "problem": "Le handler d'erreurs globales renvoie un 500 sans journaliser l'exception : les bugs en production sont invisibles.",
+      "fix": "Ajouter logger.exception(\"Unhandled error on %s\", request.url.path) avant la JSONResponse."
+    },
+    {
+      "severity": "medium",
+      "category": "quality",
+      "file": "security.py",
+      "line": 48,
+      "problem": "Un jeton valide sans claim sub provoque une 500 : int(payload[\"sub\"]) lève KeyError ou ValueError, non capturé, au lieu d'un 401.",
+      "fix": "Entourer la conversion d'un try qui capture KeyError et ValueError, et lever credentials_error."
+    },
+    {
+      "severity": "medium",
+      "category": "quality",
+      "file": "routers/auth.py",
+      "line": 18,
+      "problem": "Inscription en double possible sous concurrence : le contrôle existing puis l'insertion ne sont pas atomiques, et la contrainte unique donne une 500 au lieu d'un 409.",
+      "fix": "Intercepter IntegrityError autour du commit et renvoyer 409 avec le même message."
+    },
+    {
+      "severity": "medium",
+      "category": "quality",
+      "file": "migrations/versions/0c86b9969a5e_drop_customer_name_from_bookings.py",
+      "line": 31,
+      "problem": "Le downgrade recrée customer_name en NOT NULL sans valeur par défaut, ce qui échoue si des réservations existent.",
+      "fix": "Fournir un server_default temporaire ou remplir la colonne avant de la passer en NOT NULL."
+    },
+    {
+      "severity": "medium",
+      "category": "quality",
+      "file": "schemas.py",
+      "line": 12,
+      "problem": "start_hour est borné à 21 et duration à 4, mais start_hour + duration n'est pas borné : une réservation de 21h pour 4h finit à 25h.",
+      "fix": "Ajouter un model_validator vérifiant start_hour + duration <= heure de fermeture (valeur à confirmer avec le métier)."
+    },
+    {
+      "severity": "medium",
+      "category": "quality",
+      "file": "schemas.py",
+      "line": 19,
+      "problem": "La règle value < date.today() accepte le jour même, sans contrôler l'heure : un créneau de 8h peut être réservé à 15h.",
+      "fix": "Pour le jour même, valider start_hour par rapport à l'heure courante, ou documenter explicitement la règle."
+    },
+    {
+      "severity": "low",
+      "category": "quality",
+      "file": "data.py",
+      "line": 6,
+      "problem": "Code mort et commentaires obsolètes : bookings n'est jamais utilisée, l'import engine est inutile, le bloc find_court est commenté. Le nom du module est peu explicite.",
+      "fix": "Supprimer ces lignes et envisager un nom plus clair (par exemple availability.py)."
+    },
+    {
+      "severity": "low",
+      "category": "quality",
+      "file": "routers/auth.py",
+      "line": 7,
+      "problem": "Imports dupliqués : User, UserCreate et hash_password dans auth.py, String dans models.py.",
+      "fix": "Fusionner les imports par module."
+    },
+    {
+      "severity": "low",
+      "category": "quality",
+      "file": "routers/bookings.py",
+      "line": 18,
+      "problem": "Faute de frappe : backeground_tasks au lieu de background_tasks (lignes 18 et 31). Les dépendances Depends(get_session) de courts.py et bookings.py ne suivent pas l'alias SessionDep.",
+      "fix": "Renommer la variable et utiliser SessionDep et CurrentUser partout."
+    },
+    {
+      "severity": "low",
+      "category": "quality",
+      "file": "tests/test_auth.py",
+      "line": 16,
+      "problem": "Duplication dans les tests : le bloc register puis login est répété trois fois, les helpers de test_booking.py sont redondants, et test_booking.py importe TestClient depuis conftest.",
+      "fix": "Factoriser une fixture make_user dans conftest.py et importer TestClient depuis fastapi.testclient."
+    },
+    {
+      "severity": "low",
+      "category": "quality",
+      "file": "seed_courts.py",
+      "line": 18,
+      "problem": "Scripts exécutés à l'import (seed_courts.py, check_db.py, check_models.py) sans if __name__ == \"__main__\". La détection du seed ne teste que id == 1, ce qui réinsère les terrains si le premier a été supprimé.",
+      "fix": "Encapsuler dans une fonction main() appelée sous __main__, et vérifier l'existence avec select(func.count(CourtDB.id))."
+    }
+  ]
+}

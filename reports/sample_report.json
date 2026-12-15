@@ -1,0 +1,14 @@
+{
+  "summary": "Rapport d'exemple pour tester le script de score.",
+  "findings": [
+    {"severity": "critical", "category": "security", "file": "routers/courts.py", "line": 63,
+     "problem": "Injection SQL par f-string dans la recherche de terrains.",
+     "fix": "Utiliser un parametre lie."},
+    {"severity": "high", "category": "quality", "file": "emails.py", "line": 14,
+     "problem": "except Exception: pass avale les erreurs d'envoi.",
+     "fix": "Journaliser et restreindre l'exception."},
+    {"severity": "low", "category": "quality", "file": "main.py", "line": 1,
+     "problem": "Ordre des imports incoherent.",
+     "fix": "Trier les imports."}
+  ]
+}

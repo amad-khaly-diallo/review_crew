@@ -1,0 +1,12 @@
+[
+  {"id": "sql-injection", "category": "security", "file": "routers/courts.py",
+   "keywords": ["injection sql", "sql injection", "f-string"]},
+  {"id": "hardcoded-admin-password", "category": "security", "file": "security.py",
+   "keywords": ["admin_password", "en dur", "hardcoded", "codé en dur", "mot de passe admin"]},
+  {"id": "untested-cancel-route", "category": "tests", "file": "routers/bookings.py",
+   "keywords": ["cancel_booking", "annulation", "delete"]},
+  {"id": "slot-boundary", "category": "quality", "file": "data.py",
+   "keywords": ["<=", "chevauch", "adjacent", "overlap", "boundary"]},
+  {"id": "swallowed-exception", "category": "quality", "file": "emails.py",
+   "keywords": ["except", "avalé", "ignor", "swallow"]}
+]
