@@ -1,0 +1,50 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+A learning project built on the Claude Agent SDK for Python: a lead agent and three subagents review a Python project read-only and return a severity-ranked report. The README (in French) is the detailed reference, including known limitations; keep it in sync when behaviour changes. Code, comments and agent prompts are mostly in English; report text (`summary`, `problem`, `fix`) is generated in French.
+
+## Commands
+
+```bash
+uv sync                                                 # Python >= 3.13; needs ANTHROPIC_API_KEY in the environment
+uv run review-crew sandbox                              # full review, then a follow-up question loop
+uv run review-crew sandbox --resume "$(cat reports/last-session.txt)"   # follow-up questions only
+uv run python evals/score.py reports/report-<stamp>.json                # score a report against the planted bugs
+```
+
+A review makes paid API calls (capped at $0.60) and is interactive: it asks for `y` on stdin before running tests, then loops on questions until an empty line. `score.py` is offline and free.
+
+```bash
+uv run pytest                                           # this repo's own tests: offline, free
+uv run pytest tests/test_hooks.py -k symlink            # a single test
+uv run ruff check                                       # CI runs ruff and pytest; `ruff format` is not enforced
+```
+
+The tests in `sandbox/tests` belong to the reviewed project and run in its own `.venv`, with the env vars that `run_tests` sets:
+
+```bash
+cd sandbox && JWT_SECRET_KEY=test-secret DATABASE_URL=sqlite:///./test.db .venv/bin/python -m pytest -q tests/test_booking.py
+```
+
+They use an in-memory SQLite database unless `TEST_DATABASE_URL` is set. Beware when setting it: the `clean_database` fixture deletes every row before each test.
+
+## Architecture
+
+`main.py:run_agent` wires everything into one `ClaudeAgentOptions`. The reviewed folder (`target`) is the agents' `cwd` and is passed to factories that close over it (`make_review_server`, `make_block_sensitive_reads`). `reports/` and `audit.jsonl`, in contrast, are resolved from `__file__` to this repo's root.
+
+Tool access is controlled in several places that must agree. To add or change a tool, check each one:
+
+1. The tool itself, registered in `make_review_server` (`tools.py`) and exposed as `mcp__review__<name>`.
+2. The `tools` list of each subagent in `AGENTS` (`sub_agents.py`), plus its prompt.
+3. `allowed_tools` / `disallowed_tools` in `main.py`. Tools in `allowed_tools` run without asking.
+4. `ask_before_running` (`permissions.py`), the `can_use_tool` callback for anything not pre-approved. It denies unknown tools by default. `run_tests` is deliberately left out of `allowed_tools` so that it reaches this human prompt; `StructuredOutput` must stay allowed here or no report is returned.
+5. Hooks (`hooks.py`): `PreToolUse` on `Read|Grep|Glob` blocks `.env*`, `.venv*` and paths outside the target; `PostToolUse` logs every call to `audit.jsonl`.
+
+The `Report` Pydantic model (`report.py`) is the shared contract: its JSON schema is the lead's `output_format`, `main.py` validates and saves it, and `evals/score.py` parses it. The severity values are repeated in `SEVERITY_ORDER` (`main.py`) and in the subagent prompts; the category values are repeated in `evals/expected.json`.
+
+## Evaluation
+
+`sandbox/` is a gitignored FastAPI reservation API with deliberately planted bugs, listed in `evals/expected.json`. Do not fix them: they are the eval's ground truth. A bug counts as found when one finding matches its file suffix, category and at least one keyword. Reports up to 2026-12-15 score 4/5 because `slot-boundary` (`<=` in `is_slot_taken`, `sandbox/data.py`) was only planted afterwards.

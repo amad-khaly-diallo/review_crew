@@ -1,16 +1,22 @@
+import argparse
 import asyncio
 from datetime import datetime
 from pathlib import Path
-import sys
-import argparse
-from claude_agent_sdk import ClaudeAgentOptions, AssistantMessage, HookMatcher, ResultMessage, ClaudeSDKClient, TextBlock
 
-from review_crew.tools import make_review_server
-from review_crew.sub_agents import AGENTS, LEAD_PROMPT
-from review_crew.hooks import make_block_sensitive_reads, log_tool_use
+from claude_agent_sdk import (
+    AssistantMessage,
+    ClaudeAgentOptions,
+    ClaudeSDKClient,
+    HookMatcher,
+    ResultMessage,
+    TextBlock,
+)
+
+from review_crew.hooks import log_tool_use, make_block_sensitive_reads
 from review_crew.permissions import ask_before_running
 from review_crew.report import Report
-
+from review_crew.sub_agents import AGENTS, LEAD_PROMPT
+from review_crew.tools import make_review_server
 
 REPORTS_DIR = Path(__file__).resolve().parents[2] / "reports"
 

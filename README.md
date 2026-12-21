@@ -71,7 +71,7 @@ flowchart TD
 
 Lecture seule. Les options du lead (`run_agent` dans `main.py`) interdisent `Bash`, `Write`, `Edit` et `NotebookEdit`. Les outils autorisés sont `Read`, `Grep`, `Glob`, `Agent` et `mcp__review__scan_secrets`. Le dossier relu sert de répertoire de travail (`cwd`).
 
-Hook de blocage des lectures sensibles. `make_block_sensitive_reads` dans `hooks.py` construit un hook `PreToolUse` branché sur `Read|Grep|Glob`. Il résout le chemin demandé, puis refuse les fichiers dont le nom commence par `.env` ou `.venv` et tout chemin situé hors du dossier relu.
+Hook de blocage des lectures sensibles. `make_block_sensitive_reads` dans `hooks.py` construit un hook `PreToolUse` branché sur `Read|Grep|Glob`. Il résout le chemin demandé, puis refuse tout chemin situé hors du dossier relu et tout chemin dont un élément commence par `.env` ou `.venv`.
 
 Journal d'audit. Le hook `PostToolUse` `log_tool_use` ajoute une ligne JSON dans `audit.jsonl`, à la racine de ce dépôt, après chaque appel d'outil. La ligne contient l'heure, l'agent (`lead` par défaut), le nom de l'outil, ses arguments et la taille de la réponse. Le contenu de la réponse n'est pas enregistré. Le fichier est ignoré par git.
 
@@ -106,9 +106,18 @@ uv run review-crew chemin/vers/le/projet --resume "$(cat reports/last-session.tx
 
 Avec `--resume`, le programme passe directement aux questions de suivi.
 
+## Tests
+
+```bash
+uv run pytest
+uv run ruff check
+```
+
+Ces tests couvrent les hooks, les permissions, `scan_secrets` et le calcul du score. Ils n'appellent pas l'API. GitHub Actions les lance à chaque pull request et à chaque push sur `main`.
+
 ## Évaluation
 
-Pour mesurer la qualité des relectures, 5 bugs ont été plantés dans un projet de test. Ce projet vit dans `sandbox/`, qui n'est pas versionné. Les bugs attendus sont décrits dans `evals/expected.json` : deux en sécurité (une injection SQL, un mot de passe codé en dur), un en tests (une route sans test), deux en qualité (une erreur de condition de bord, une exception avalée).
+Pour mesurer la qualité des relectures, des bugs ont été plantés dans un projet de test. Ce projet vit dans `sandbox/`, qui n'est pas versionné. Les 5 bugs attendus sont décrits dans `evals/expected.json` : deux en sécurité (une injection SQL, un mot de passe codé en dur), un en tests (une route sans test), deux en qualité (une erreur de condition de bord, une exception avalée).
 
 `evals/score.py` lit un rapport et compte un bug comme trouvé si un finding vérifie trois conditions : son chemin de fichier se termine par celui attendu, sa catégorie est la bonne, et son texte (`problem` et `fix`) contient au moins un des mots-clés listés.
 
@@ -116,7 +125,9 @@ Pour mesurer la qualité des relectures, 5 bugs ont été plantés dans un proje
 uv run python evals/score.py reports/report-AAAAMMJJ-HHMMSS.json
 ```
 
-Score du dernier rapport (`reports/report-20261215-162347.json`) : **4/5**. Le bug manqué est l'erreur de condition de bord.
+Score du dernier rapport (`reports/report-20261215-162347.json`) : **4/5**. Le bug manqué est l'erreur de condition de bord, mais il n'était pas encore planté au moment de ce rapport : les 4 bugs réellement présents ont donc tous été trouvés.
+
+Depuis, ce bug a été planté dans `sandbox/data.py`, et des imports manquants qui empêchaient la suite de tests du sandbox de démarrer ont été corrigés. Aucune relecture n'a encore été mesurée sur cette nouvelle version.
 
 Ce chiffre est à prendre avec prudence :
 
@@ -129,7 +140,7 @@ Ce chiffre est à prendre avec prudence :
 
 - `run_tests` suppose `.venv/bin/python` dans le dossier relu, donc un chemin de type Linux ou macOS. Sans ce `.venv`, l'outil renvoie une erreur.
 - `run_tests` fixe `JWT_SECRET_KEY` et `DATABASE_URL` pour les besoins du projet de test. Un autre projet peut demander d'autres variables.
-- Le hook compare le nom du fichier visé, pas chaque dossier du chemin. Un fichier situé dans `.venv/` n'est pas bloqué par la règle `.venv`. Un `Grep` ou un `Glob` sans chemin n'est pas filtré.
-- `scan_secrets` ne lit que les fichiers `.py` et ne reconnaît que des affectations simples. Un fichier qui n'est pas en UTF-8 fait échouer l'outil.
+- Le hook ne contrôle que le chemin demandé. Un `Grep` ou un `Glob` sans chemin, ou lancé sur tout le dossier, n'est pas filtré et peut atteindre `.env` ou `.venv`.
+- `scan_secrets` ne lit que les fichiers `.py` et ne reconnaît que des affectations simples.
 - Avec un budget de 0,60 dollar et 10 tours, une relecture d'un gros projet peut s'arrêter avant le rapport. Le programme affiche alors `No structured report received`.
 - `audit.jsonl` grossit à chaque exécution et n'est jamais purgé.

@@ -1,9 +1,11 @@
-import re
-import os
-import subprocess
-from typing import Any
-from pathlib import Path
+import asyncio
 import json
+import os
+import re
+import subprocess
+from pathlib import Path
+from typing import Any
+
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
 SECRET_PATTERN = re.compile(
@@ -17,7 +19,7 @@ def find_secrets(root: Path) -> list[dict]:
     for path in root.rglob("*.py"):
         if ".venv" in path.relative_to(root).parts:
             continue  # never scan installed packages
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8", errors="replace")
         for number, line in enumerate(text.splitlines(), start=1):
             if SECRET_PATTERN.search(line):
                 findings.append(
@@ -46,8 +48,11 @@ def make_review_server(root: Path):
             "-m", "pytest", "-q", "--disable-warnings", "--tb=short",
         ]
         try:
-            result = subprocess.run(
+            # In a thread, so the other agents keep working while pytest runs
+            result = await asyncio.to_thread(
+                subprocess.run,
                 command,
+                check=False,
                 cwd=root,
                 env={
                     "PATH": os.environ["PATH"],

@@ -1,6 +1,7 @@
-from pathlib import Path
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from pathlib import Path
+
 from claude_agent_sdk import HookContext, HookInput, HookJSONOutput
 
 
@@ -33,12 +34,14 @@ def make_block_sensitive_reads(root: Path):
             path = root / path  # relative paths start from the reviewed folder (cwd)
         path = path.resolve()  # removes ".." and follows symlinks
 
-        if path.name.startswith(".env"):
-            return deny("Reading .env files is not allowed.")
-        if path.name.startswith(".venv"):
-            return deny("Reading .venv files is not allowed.")
         if not path.is_relative_to(root):
             return deny("Access outside the reviewed folder is not allowed.")
+        # Check every part, so files inside .venv/ are blocked too
+        parts = path.relative_to(root).parts
+        if any(part.startswith(".env") for part in parts):
+            return deny("Reading .env files is not allowed.")
+        if any(part.startswith(".venv") for part in parts):
+            return deny("Reading .venv files is not allowed.")
         return {}
 
     return block_sensitive_reads
@@ -53,7 +56,7 @@ async def log_tool_use(
     if input_data["hook_event_name"] != "PostToolUse":
         return {}
     entry = {
-        "time": datetime.now(timezone.utc).isoformat(),
+        "time": datetime.now(UTC).isoformat(),
         "agent": input_data.get("agent_type", "lead"),
         "tool": input_data["tool_name"],
         "input": input_data["tool_input"],
