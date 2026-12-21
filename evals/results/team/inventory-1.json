@@ -1,0 +1,94 @@
+{
+  "config": "team",
+  "case": "inventory",
+  "run": 1,
+  "status": "success",
+  "cost_usd": 0.01290386,
+  "duration_s": 24,
+  "turns": 5,
+  "report": {
+    "summary": "Revue du projet inventory (module Python SQLite). Sécurité : aucun problème. Tests : suite exécutée via run_tests, 16 tests réussis, 0 échec ; couverture quasi complète avec de petites lacunes. Qualité : un problème moyen (validation des quantités non entières) et plusieurs points mineurs.",
+    "findings": [
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 72,
+        "problem": "_require_positive ne vérifie que units <= 0 : une valeur flottante comme 2.5 est acceptée par receive et ship, et SQLite (affinité INTEGER) stocke alors une quantité fractionnaire, ce qui casse le modèle de stock entier.",
+        "fix": "Rejeter les valeurs non entières (ex. if not isinstance(units, int) or isinstance(units, bool) or units <= 0) et ajouter un test pour 2.5."
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 20,
+        "problem": "connect : si l'exécution de SCHEMA échoue, la connexion n'est jamais fermée ; une erreur d'ouverture remonte en sqlite3.OperationalError brute alors que les autres erreurs sont des InventoryError.",
+        "fix": "Encadrer l'ouverture et le schéma dans un try, fermer la connexion en cas d'échec et relever une InventoryError."
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 61,
+        "problem": "ship : après l'UPDATE, get_quantity relit le stock dans une requête séparée ; le message d'erreur peut donc être obsolète si une autre connexion écrit entre-temps.",
+        "fix": "Lire la quantité dans la même transaction, ou préciser dans la docstring que cette valeur est purement informative."
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 41,
+        "problem": "Le message f\"Unknown product {sku}\" est dupliqué aux lignes 41 et 51.",
+        "fix": "Ajouter un helper _missing(sku) ou une vérification _require_product."
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 28,
+        "problem": "add_product : 'if not sku or not name' accepte les valeurs faites uniquement d'espaces, ce qui crée des produits à identifiant vide.",
+        "fix": "Tester sku.strip() et name.strip()."
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 49,
+        "problem": "Lignes 49 et 59 : longueur d'environ 110 caractères, SQL difficile à lire.",
+        "fix": "Découper les arguments d'execute sur plusieurs lignes et activer une limite de longueur dans pyproject.toml."
+      },
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "tests/test_inventory.py",
+        "line": 14,
+        "problem": "test_data_survives_a_reconnection : les assertions s'exécutent avant second.close(), donc une assertion en échec laisse la connexion ouverte.",
+        "fix": "Utiliser un try/finally ou une fixture qui ferme les connexions au démontage."
+      },
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "inventory.py",
+        "line": 66,
+        "problem": "low_stock n'est testé qu'avec un seul cas (inclusion au seuil et ordre) ; le cas où aucun produit n'est sous le seuil (résultat vide) n'est pas couvert.",
+        "fix": "Ajouter un test appelant low_stock(shop, -1) et vérifiant que le résultat est []."
+      },
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "inventory.py",
+        "line": 26,
+        "problem": "add_product : aucun test ne vérifie qu'un doublon rejeté laisse intacts le nom et le stock du produit existant.",
+        "fix": "Recevoir 5 unités pour PEN, appeler add_product(shop, 'PEN', 'Red pen') dans pytest.raises, puis vérifier get_quantity == 5."
+      },
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "inventory.py",
+        "line": 18,
+        "problem": "La configuration row_factory = sqlite3.Row de connect n'est testée qu'indirectement.",
+        "fix": "Optionnel : ajouter un test vérifiant connect(':memory:').row_factory is sqlite3.Row."
+      }
+    ]
+  }
+}

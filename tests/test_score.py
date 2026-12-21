@@ -1,5 +1,5 @@
 import pytest
-from score import is_found
+from score import is_found, is_misfiled
 
 from review_crew.report import Finding, Report
 
@@ -32,3 +32,16 @@ def test_any_mismatch_does_not_count(changes):
 
 def test_empty_report_finds_nothing():
     assert not is_found(BUG, Report(summary="", findings=[]))
+
+
+def test_a_misfiled_bug_needs_the_stricter_pattern():
+    bug = {**BUG, "id": "untested", "category": "tests", "elsewhere": r"refund.*\btest", "keywords": ["refund"]}
+    described = report(problem="refund n'apparaît dans aucun test")
+    assert is_found(bug, described)
+    assert is_misfiled(bug, described)
+    assert not is_found(bug, report(problem="refund ne vérifie pas le rôle", fix="Ajouter un test"))
+
+
+def test_a_bug_in_its_own_category_is_not_misfiled():
+    assert not is_misfiled(BUG, report())
+    assert not is_misfiled(BUG, Report(summary="", findings=[]))

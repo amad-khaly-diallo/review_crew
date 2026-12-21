@@ -69,14 +69,14 @@ def test_repeated_findings_count_once_and_are_not_noise():
             finding("db.py", "quality", "Nom flou"),
         ],
     }
-    assert run.measure(record(report), [BUG]) == ({"sqli"}, 1)
+    assert run.measure(record(report), [BUG]) == ({"sqli"}, 0, 1)
 
 
 def test_summary_counts_a_review_without_report_as_a_miss():
     good = {"summary": "", "findings": [finding("db.py", "security", "Injection SQL"), finding("a.py", "quality", "x")]}
     records = [record(good), record(None, status="error_max_turns", cost_usd=0.4)]
     table = run.summarize(records, {"shop": CASE})
-    assert "| team | shop (tuning) | 2 | 1 | 0.5/1 (0-1) | 1.0 | 0.30 $ | 60 s |" in table
+    assert "| team | shop (tuning) | 2 | 1 | 0.5/1 (0-1) | 0.0 | 1.0 | 0.30 $ | 60 s |" in table
     assert "`sqli` trouvé 1 fois sur 2" in table
 
 

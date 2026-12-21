@@ -119,7 +119,7 @@ Ces tests couvrent les hooks, les permissions, `scan_secrets` et le calcul du sc
 
 Pour mesurer la qualité des relectures, des bugs ont été plantés dans un projet de test. Ce projet vit dans `sandbox/`, qui n'est pas versionné. Les 5 bugs attendus sont décrits dans `evals/expected.json` : deux en sécurité (une injection SQL, un mot de passe codé en dur), un en tests (une route sans test), deux en qualité (une erreur de condition de bord, une exception avalée).
 
-`evals/score.py` lit un rapport et compte un bug comme trouvé si un finding vérifie trois conditions : son chemin de fichier se termine par celui attendu, sa catégorie est la bonne, et son texte (`problem` et `fix`) contient au moins un des mots-clés listés.
+`evals/score.py` lit un rapport et compte un bug comme trouvé si un finding vérifie trois conditions : son chemin de fichier se termine par celui attendu, sa catégorie est la bonne, et son texte (`problem` et `fix`) contient au moins un des mots-clés listés. Dans `evals/cases/`, un finding rangé dans une autre catégorie compte aussi si son champ `problem` correspond à l'expression régulière `elsewhere` du bug, plus stricte.
 
 ```bash
 uv run python evals/score.py reports/report-AAAAMMJJ-HHMMSS.json
@@ -159,7 +159,21 @@ Trois configurations se comparent avec `--configs` : `team` (l'équipe actuelle)
 
 Un finding hors liste n'est pas forcément faux : il peut signaler un vrai défaut non planté. Le chiffre le plus proche d'un taux de fausses alertes est celui d'`inventory`.
 
-Aucune relecture n'a encore été lancée sur ces cas.
+Premiers résultats, avec une seule relecture par projet :
+
+| Projet | Bugs trouvés | Mal classés | Findings hors liste | Coût | Durée |
+|---|---|---|---|---|---|
+| `billing` (contrôle) | 10/10 | 3 | 8 | 0,01 $ | 37 s |
+| `reservation` (réglage) | 8/8 | 0 | 16 | 0,02 $ | 47 s |
+| `inventory` (sans bug planté) | - | - | 10 | 0,01 $ | 24 s |
+
+Ces chiffres sont provisoires :
+
+- Une seule relecture par projet ne dit rien de la variance.
+- Les bugs sont petits, classiques et plantés exprès. Un vrai projet est plus difficile.
+- La règle de score a été corrigée après lecture de ces rapports. La première version donnait 7/10 à `billing`, car trois bugs bien décrits étaient rangés dans une autre catégorie. Ils comptent maintenant comme trouvés, mais « mal classés ».
+- Le bruit est élevé : sur `inventory`, un des 10 findings signale un vrai défaut que je n'avais pas vu (une quantité de 2,5 est acceptée), les autres sont mineurs.
+- Le coût est celui annoncé par le SDK.
 
 ## Limites connues
 

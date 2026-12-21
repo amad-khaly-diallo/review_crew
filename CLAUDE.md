@@ -47,7 +47,7 @@ The `Report` Pydantic model (`report.py`) is the shared contract: its JSON schem
 
 ## Evaluation
 
-`sandbox/` is a gitignored FastAPI reservation API with deliberately planted bugs, listed in `evals/expected.json`. Do not fix them: they are the eval's ground truth. A bug counts as found when one finding matches its file suffix, category and at least one keyword. Reports up to 2026-12-15 score 4/5 because `slot-boundary` (`<=` in `is_slot_taken`, `sandbox/data.py`) was only planted afterwards.
+`sandbox/` is a gitignored FastAPI reservation API with deliberately planted bugs, listed in `evals/expected.json`. Do not fix them: they are the eval's ground truth. A bug counts as found when one finding matches its file suffix, category and at least one keyword (`score.py:matches`). In another category, the finding must match the bug's stricter `elsewhere` regex, and the bug is reported as misfiled. Reports up to 2026-12-15 score 4/5 because `slot-boundary` (`<=` in `is_slot_taken`, `sandbox/data.py`) was only planted afterwards.
 
 `evals/cases/<name>/` holds the versioned cases measured by `evals/run.py`: `project/` (what the agents see, copied to a temp folder), `expected.json` and `proofs/`. `--check`, `--summary` and a run without options are free; `--yes` makes paid API calls, so ask first.
 

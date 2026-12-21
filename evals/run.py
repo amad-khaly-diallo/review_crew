@@ -21,7 +21,7 @@ from statistics import mean
 
 from claude_agent_sdk import ClaudeSDKClient, PermissionResultAllow, PermissionResultDeny, ResultMessage
 from pydantic import ValidationError
-from score import is_found
+from score import is_found, is_misfiled, matches
 
 from review_crew.options import MAX_BUDGET_USD, solo_options, team_options
 from review_crew.report import Report
@@ -168,18 +168,15 @@ async def run_all(todo: list[tuple[str, str, int]], jobs: int) -> int:
 # --- Results -----------------------------------------------------------------
 
 
-def measure(record: dict, bugs: list[dict]) -> tuple[set[str], int]:
-    """Return the ids of the bugs found, and the number of findings matching no expected bug."""
+def measure(record: dict, bugs: list[dict]) -> tuple[set[str], int, int]:
+    """Return the ids of the bugs found, how many are misfiled, and how many findings match no bug."""
     if record["report"] is None:
-        return set(), 0
+        return set(), 0, 0
     report = Report.model_validate(record["report"])
     found = {bug["id"] for bug in bugs if is_found(bug, report)}
-    unlisted = 0
-    for finding in report.findings:
-        alone = Report(summary="", findings=[finding])
-        if not any(is_found(bug, alone) for bug in bugs):
-            unlisted += 1
-    return found, unlisted
+    misfiled = sum(is_misfiled(bug, report) for bug in bugs)
+    unlisted = sum(not any(matches(bug, finding) for bug in bugs) for finding in report.findings)
+    return found, misfiled, unlisted
 
 
 def summarize(records: list[dict], cases: dict[str, dict]) -> str:
@@ -189,26 +186,26 @@ def summarize(records: list[dict], cases: dict[str, dict]) -> str:
 
     header = (
         "| Configuration | Projet | Relectures | Sans rapport | Bugs trouvés (moyenne, min-max) "
-        "| Findings hors liste | Coût moyen | Durée moyenne |"
+        "| Mal classés | Findings hors liste | Coût moyen | Durée moyenne |"
     )
-    lines = [header, "|---|---|---|---|---|---|---|---|"]
+    lines = [header, "|---|---|---|---|---|---|---|---|---|"]
     details = []
     for (config, case), group in sorted(groups.items()):
         bugs = cases[case]["bugs"]
         measures = [measure(record, bugs) for record in group]
-        counts = [len(found) for found, _ in measures]
+        counts = [len(found) for found, _, _ in measures]
         failed = sum(record["report"] is None for record in group)
         # A review without a report finds no bug, but it must not lower the noise
-        noise = [count for record, (_, count) in zip(group, measures, strict=True) if record["report"]]
+        noise = [count for record, (_, _, count) in zip(group, measures, strict=True) if record["report"]]
         recall = f"{mean(counts):.1f}/{len(bugs)} ({min(counts)}-{max(counts)})" if bugs else "aucun bug planté"
         costs = [record["cost_usd"] for record in group if record["cost_usd"] is not None]
         lines.append(
-            f"| {config} | {case} ({cases[case]['role']}) | {len(group)} | {failed} | {recall} "
+            f"| {config} | {case} ({cases[case]['role']}) | {len(group)} | {failed} | {recall} | {mean(count for _, count, _ in measures):.1f} "
             f"| {f'{mean(noise):.1f}' if noise else '-'} | {f'{mean(costs):.2f} $' if costs else '-'} "
             f"| {mean(record['duration_s'] for record in group):.0f} s |"
         )
         for bug in bugs:
-            hits = sum(bug["id"] in found for found, _ in measures)
+            hits = sum(bug["id"] in found for found, _, _ in measures)
             if hits < len(group):
                 details.append(f"- {config}, {case} : `{bug['id']}` trouvé {hits} fois sur {len(group)}")
     if details:
