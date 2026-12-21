@@ -1,0 +1,158 @@
+{
+  "config": "team",
+  "case": "billing",
+  "run": 1,
+  "status": "success",
+  "cost_usd": 0.014166874999999999,
+  "duration_s": 37,
+  "turns": 5,
+  "report": {
+    "summary": "Revue du projet billing terminée. La suite de tests (run_tests) passe : 15 réussis, 0 échec. La revue relève des failles de sécurité critiques (injection SQL, clé de signature codée en dur, MD5 pour les mots de passe, traversée de chemin sur les exports), un bug de pagination dans list_invoices (la page 1 saute ses lignes), un bug de seuil de remise (>= documenté, > implémenté) et des lacunes de tests et de qualité. Le projet ne contient aucune route web : le contrôle d'accès au niveau des routes n'a pas pu être vérifié.",
+    "findings": [
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "customers.py",
+        "line": 12,
+        "problem": "search_customers construit la requête SQL par f-string à partir du terme de recherche fourni par l'utilisateur : injection SQL possible (par exemple ' OR 1=1 --, ou une clause UNION).",
+        "fix": "Utiliser un paramètre lié : connection.execute(\"SELECT id, name, email FROM customers WHERE name LIKE ? ORDER BY name\", (f\"%{term}%\",))."
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "webhooks.py",
+        "line": 4,
+        "problem": "La clé de signature de production (SIGNING_KEY = \"k7Vq-billing-prod-2025\") est committée dans le code source ; quiconque la lit peut forger des notifications de paiement acceptées par is_authentic.",
+        "fix": "Charger la clé depuis une variable d'environnement ou un gestionnaire de secrets, faire échouer le démarrage si elle manque, et faire tourner (rotate) la clé exposée immédiatement."
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "accounts.py",
+        "line": 6,
+        "problem": "hash_password utilise du MD5 sans sel, rapide à brute-forcer et vulnérable aux tables précalculées.",
+        "fix": "Utiliser une KDF lente et salée (argon2-cffi, bcrypt, ou hashlib.scrypt / pbkdf2_hmac), ajouter un tag de version au hash stocké et rehacher les mots de passe existants à la prochaine connexion."
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "exports.py",
+        "line": 13,
+        "problem": "read_export joint le nom de fichier fourni par l'appelant au répertoire d'export sans contrôle : un nom comme ../../etc/passwd lit des fichiers arbitraires. save_export (ligne 6) nettoie déjà le nom avec .name, pas la lecture.",
+        "fix": "Appliquer Path(filename).name aussi dans read_export, ou résoudre le chemin et vérifier qu'il reste dans export_dir.resolve()."
+      },
+      {
+        "severity": "low",
+        "category": "security",
+        "file": "invoices.py",
+        "line": 42,
+        "problem": "get_invoice, mark_paid et refund_invoice ne vérifient ni propriétaire ni rôle : tout appelant qui atteint ces fonctions peut payer ou rembourser n'importe quelle facture. Problème réel seulement si la couche appelante n'ajoute pas ce contrôle.",
+        "fix": "Passer l'utilisateur courant à ces fonctions et vérifier qu'il possède le client ou dispose du rôle requis avant de modifier l'état."
+      },
+      {
+        "severity": "low",
+        "category": "security",
+        "file": "webhooks.py",
+        "line": 1,
+        "problem": "La vérification de signature (hmac.compare_digest, correct) n'a ni horodatage ni protection contre le rejeu : une notification valide capturée peut être renvoyée.",
+        "fix": "Inclure un horodatage signé dans la charge utile, rejeter les notifications trop anciennes et mémoriser les identifiants déjà traités."
+      },
+      {
+        "severity": "high",
+        "category": "tests",
+        "file": "invoices.py",
+        "line": 38,
+        "problem": "list_invoices calcule offset = page * size, donc la page 1 saute les size premières lignes. Le test n'effectue qu'une vérification de longueur du résultat et passe malgré le bug.",
+        "fix": "Utiliser offset = (page - 1) * size, et ajouter un test qui vérifie les identifiants exacts des pages 1 et 2."
+      },
+      {
+        "severity": "high",
+        "category": "tests",
+        "file": "pricing.py",
+        "line": 12,
+        "problem": "La docstring indique que 10 unités ou plus ont droit à la remise, mais la condition est quantity > VOLUME_THRESHOLD : exactement 10 unités ne sont pas remisées. Aucun test ne couvre la limite (les cas testés sont 1, 5 et 20).",
+        "fix": "Remplacer par quantity >= VOLUME_THRESHOLD et ajouter les cas de test à 10 et 11 unités avec leurs montants attendus."
+      },
+      {
+        "severity": "medium",
+        "category": "tests",
+        "file": "invoices.py",
+        "line": 49,
+        "problem": "refund_invoice n'est couvert par aucun test : ni le contrôle de statut, ni le montant retourné, ni le passage au statut refunded.",
+        "fix": "Ajouter un test de remboursement d'une facture payée (montant total, statut refunded) et un test de remboursement d'une facture ouverte qui lève InvoiceError."
+      },
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "database.py",
+        "line": 18,
+        "problem": "connect n'est pas testé : ni l'activation de la clé étrangère (PRAGMA foreign_keys), ni la création du schéma.",
+        "fix": "Ajouter un test qui se connecte à une base dans tmp_path, vérifie l'existence de la table invoices et que PRAGMA foreign_keys vaut 1."
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "invoices.py",
+        "line": 8,
+        "problem": "Argument par défaut mutable lines: list[dict] = [] : les appels sans liste partagent la même liste et accumulent les lignes d'une facture à l'autre, contrairement à la docstring. Les tests passent toujours [] explicitement, donc le bug n'est pas détecté.",
+        "fix": "Utiliser lines: list[dict] | None = None, puis lines = [] if lines is None else lines, et ajouter un test qui appelle add_line deux fois sans lines."
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "pricing.py",
+        "line": 19,
+        "problem": "load_tax_percent intercepte toute Exception et renvoie 0 : fichier absent, JSON invalide ou pays inconnu donnent silencieusement un taux de TVA nul, ce qui peut sous-facturer sans alerte.",
+        "fix": "Intercepter seulement (OSError, json.JSONDecodeError, KeyError), lever une erreur dédiée ou au minimum journaliser l'échec."
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "customers.py",
+        "line": 6,
+        "problem": "add_customer ne gère pas la violation de contrainte UNIQUE sur email : l'appelant reçoit une sqlite3.IntegrityError brute.",
+        "fix": "Intercepter l'erreur et lever une exception métier, par exemple CustomerError(\"email already registered\")."
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "invoices.py",
+        "line": 43,
+        "problem": "mark_paid et refund_invoice lisent le statut hors transaction puis l'écrivent : deux appels concurrents peuvent passer le contrôle tous les deux.",
+        "fix": "Rendre la mise à jour conditionnelle (UPDATE ... WHERE status = 'open') et vérifier rowcount."
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "database.py",
+        "line": 18,
+        "problem": "connect ne gère aucune erreur : chemin invalide ou script SCHEMA en échec lèvent une erreur brute, et la connexion n'est pas fermée en cas d'échec.",
+        "fix": "Encadrer la mise en place par try/except, fermer la connexion avant de relancer l'erreur."
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "pricing.py",
+        "line": 25,
+        "problem": "late_fee n'est appelée ni dans le code applicatif ni dans les tests : code mort, et sa logique de période de 30 jours n'est pas vérifiée.",
+        "fix": "La supprimer si elle n'est pas prévue, ou ajouter un appelant et des tests paramétrés (0, 29, 30, 59, 60 jours et valeur négative)."
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "customers.py",
+        "line": 12,
+        "problem": "Les caractères % et _ dans term ne sont pas échappés et agissent comme jokers LIKE, ce qui élargit les résultats de recherche.",
+        "fix": "Échapper ces caractères avec ESCAPE '\\' dans la requête paramétrée."
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "invoices.py",
+        "line": 8,
+        "problem": "add_line n'interdit pas un label vide.",
+        "fix": "Valider le label (non vide) ou documenter qu'il peut être vide."
+      }
+    ]
+  }
+}

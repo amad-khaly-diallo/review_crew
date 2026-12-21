@@ -71,7 +71,7 @@ flowchart TD
 
 Lecture seule. Les options du lead (`team_options` dans `options.py`) interdisent `Bash`, `Write`, `Edit` et `NotebookEdit`. Les outils autorisés sont `Read`, `Grep`, `Glob`, `Agent` et `mcp__review__scan_secrets`. Le dossier relu sert de répertoire de travail (`cwd`). Les réglages Claude de l'utilisateur et ceux du projet relu sont ignorés (`setting_sources=[]`) : les seconds pourraient lancer des hooks.
 
-Hook de blocage des lectures sensibles. `make_block_sensitive_reads` dans `hooks.py` construit un hook `PreToolUse` branché sur `Read|Grep|Glob`. Il résout le chemin demandé, puis refuse tout chemin situé hors du dossier relu et tout chemin dont un élément commence par `.env` ou `.venv`.
+Hook de blocage des lectures sensibles. `make_block_sensitive_reads` dans `hooks.py` construit un hook `PreToolUse` branché sur `Read|Grep|Glob`. Il résout le chemin demandé, puis refuse tout chemin situé hors du dossier relu et tout chemin dont un élément commence par `.env` ou `.venv`. Le hook ne voit que le chemin demandé, donc des règles `Read(...)` dans `disallowed_tools` cachent aussi ces fichiers aux recherches lancées sur tout le dossier.
 
 Journal d'audit. Le hook `PostToolUse` `log_tool_use` ajoute une ligne JSON dans `audit.jsonl`, à la racine de ce dépôt, après chaque appel d'outil. La ligne contient l'heure, l'agent (`lead` par défaut), le nom de l'outil, ses arguments et la taille de la réponse. Le contenu de la réponse n'est pas enregistré. Le fichier est ignoré par git.
 
@@ -106,6 +106,70 @@ uv run review-crew chemin/vers/le/projet --resume "$(cat reports/last-session.tx
 
 Avec `--resume`, le programme passe directement aux questions de suivi.
 
+## Relire une branche
+
+```bash
+uv run review-crew chemin/vers/le/projet --diff main
+```
+
+Avec `--diff`, les agents ne relisent que les changements faits depuis `main`, y compris ceux qui ne sont pas encore commités. Les fichiers jamais ajoutés à git ne sont pas vus. Les findings sur des fichiers non modifiés sont retirés. Sans changement, aucun appel payant n'est fait.
+
+| Option | Effet |
+|---|---|
+| `--ci` | ne pose aucune question et s'arrête après le rapport |
+| `--fail-on high` | avec `--ci`, gravité à partir de laquelle le code de sortie est 1 (`high` par défaut) |
+| `--allow-tests` | lance les tests sans demander. Sans elle, `--ci` ne les lance pas |
+| `--markdown fichier.md` | écrit aussi le rapport sous forme de commentaire GitHub |
+
+Le code de sortie est 2 quand il n'y a pas de rapport ou quand une option, un fichier ou une branche est invalide.
+
+### Configuration du projet relu
+
+Un fichier `.review-crew.toml` à la racine du projet relu peut changer ces réglages, tous facultatifs :
+
+```toml
+budget_usd = 0.60
+test_timeout_s = 30
+ignore = ["migrations"]        # jamais lu par les agents
+
+[models]
+quality_reviewer = "sonnet"    # aussi : lead, security_reviewer, test_reviewer
+
+[test_env]
+DATABASE_URL = "sqlite:///./test.db"
+```
+
+Avec `--diff`, ce fichier est lu dans la branche de base. Une pull request ne peut donc pas s'en servir pour cacher ses propres fichiers.
+
+### Sur GitHub
+
+`action.yml` relit une pull request et publie un commentaire, mis à jour à chaque push :
+
+```yaml
+on: pull_request
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    # Les pull requests venant d'un fork n'ont pas accès à la clé
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: amad-khaly-diallo/review_crew@main
+        with:
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+Chaque push déclenche une relecture payante. N'ajoutez `allow-tests: "true"` que si vous faites confiance à toutes les personnes qui peuvent pousser du code : les tests tournent dans le même job que la clé API, et du code malveillant pourrait la lire.
+
+L'action n'a pas encore tourné sur GitHub. Seul son script a été essayé en local, avec de fausses commandes `uv` et `gh`.
+
 ## Tests
 
 ```bash
@@ -113,13 +177,13 @@ uv run pytest
 uv run ruff check
 ```
 
-Ces tests couvrent les hooks, les permissions, `scan_secrets` et le calcul du score. Ils n'appellent pas l'API. GitHub Actions les lance à chaque pull request et à chaque push sur `main`.
+Ces tests couvrent les hooks, les permissions, les outils, le mode `--diff`, la ligne de commande et le calcul du score. Ils n'appellent pas l'API. GitHub Actions les lance à chaque pull request et à chaque push sur `main`.
 
 ## Évaluation
 
 Pour mesurer la qualité des relectures, des bugs ont été plantés dans un projet de test. Ce projet vit dans `sandbox/`, qui n'est pas versionné. Les 5 bugs attendus sont décrits dans `evals/expected.json` : deux en sécurité (une injection SQL, un mot de passe codé en dur), un en tests (une route sans test), deux en qualité (une erreur de condition de bord, une exception avalée).
 
-`evals/score.py` lit un rapport et compte un bug comme trouvé si un finding vérifie trois conditions : son chemin de fichier se termine par celui attendu, sa catégorie est la bonne, et son texte (`problem` et `fix`) contient au moins un des mots-clés listés.
+`evals/score.py` lit un rapport et compte un bug comme trouvé si un finding vérifie trois conditions : son chemin de fichier se termine par celui attendu, sa catégorie est la bonne, et son texte (`problem` et `fix`) contient au moins un des mots-clés listés. Dans `evals/cases/`, un finding rangé dans une autre catégorie compte aussi si son champ `problem` correspond à l'expression régulière `elsewhere` du bug, plus stricte.
 
 ```bash
 uv run python evals/score.py reports/report-AAAAMMJJ-HHMMSS.json
@@ -159,13 +223,26 @@ Trois configurations se comparent avec `--configs` : `team` (l'équipe actuelle)
 
 Un finding hors liste n'est pas forcément faux : il peut signaler un vrai défaut non planté. Le chiffre le plus proche d'un taux de fausses alertes est celui d'`inventory`.
 
-Aucune relecture n'a encore été lancée sur ces cas.
+Premiers résultats, avec une seule relecture par projet :
+
+| Projet | Bugs trouvés | Mal classés | Findings hors liste | Coût | Durée |
+|---|---|---|---|---|---|
+| `billing` (contrôle) | 10/10 | 3 | 8 | 0,01 $ | 37 s |
+| `reservation` (réglage) | 8/8 | 0 | 16 | 0,02 $ | 47 s |
+| `inventory` (sans bug planté) | - | - | 10 | 0,01 $ | 24 s |
+
+Ces chiffres sont provisoires :
+
+- Une seule relecture par projet ne dit rien de la variance.
+- Les bugs sont petits, classiques et plantés exprès. Un vrai projet est plus difficile.
+- La règle de score a été corrigée après lecture de ces rapports. La première version donnait 7/10 à `billing`, car trois bugs bien décrits étaient rangés dans une autre catégorie. Ils comptent maintenant comme trouvés, mais « mal classés ».
+- Le bruit est élevé : sur `inventory`, un des 10 findings signale un vrai défaut que je n'avais pas vu (une quantité de 2,5 est acceptée), les autres sont mineurs.
+- Le coût est celui annoncé par le SDK.
 
 ## Limites connues
 
 - `run_tests` suppose `.venv/bin/python` dans le dossier relu, donc un chemin de type Linux ou macOS. Sans ce `.venv`, l'outil renvoie une erreur.
-- `run_tests` fixe `JWT_SECRET_KEY` et `DATABASE_URL` pour les besoins du projet de test. Un autre projet peut demander d'autres variables.
-- Le hook ne contrôle que le chemin demandé. Un `Grep` ou un `Glob` sans chemin, ou lancé sur tout le dossier, n'est pas filtré et peut atteindre `.env` ou `.venv`.
+- `run_tests` fixe par défaut `JWT_SECRET_KEY` et `DATABASE_URL` pour les besoins du projet de test. Un autre projet peut les changer dans `[test_env]`.
 - `scan_secrets` ne lit que les fichiers `.py` et ne reconnaît que des affectations simples.
 - Avec un budget de 0,60 dollar et 10 tours, une relecture d'un gros projet peut s'arrêter avant le rapport. Le programme affiche alors `No structured report received`.
 - `audit.jsonl` grossit à chaque exécution et n'est jamais purgé.

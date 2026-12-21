@@ -19,12 +19,15 @@ from functools import partial
 from pathlib import Path
 from statistics import mean
 
-from claude_agent_sdk import ClaudeSDKClient, PermissionResultAllow, PermissionResultDeny, ResultMessage
+from claude_agent_sdk import ClaudeSDKClient, ResultMessage
 from pydantic import ValidationError
-from score import is_found
+from score import is_found, is_misfiled, matches
 
-from review_crew.options import MAX_BUDGET_USD, solo_options, team_options
+from review_crew.config import Models, ProjectConfig
+from review_crew.options import review_question, solo_options, team_options
+from review_crew.permissions import allow_tests
 from review_crew.report import Report
+from review_crew.tools import DEFAULT_TEST_ENV
 
 CASES_DIR = Path(__file__).resolve().parent / "cases"
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
@@ -33,13 +36,10 @@ REVIEW_TIMEOUT_S = 15 * 60
 CONFIGS = {
     "team": team_options,
     "solo": solo_options,
-    "team-sonnet-quality": partial(team_options, quality_model="sonnet"),
+    "team-sonnet-quality": partial(team_options, config=ProjectConfig(models=Models(quality_reviewer="sonnet"))),
 }
 QUESTIONS = {"solo": "Review the project. Run the test suite with run_tests."}
-TEAM_QUESTION = "Review the project. The test_reviewer must run the test suite with run_tests."
-
-# The variables that the run_tests tool gives to the reviewed project
-TEST_ENV = {"JWT_SECRET_KEY": "test-secret", "DATABASE_URL": "sqlite:///./test.db"}
+MAX_BUDGET_USD = ProjectConfig().budget_usd
 
 
 def case_names() -> list[str]:
@@ -78,7 +78,7 @@ def check_case(name: str) -> str | None:
             result = subprocess.run(
                 [project / ".venv/bin/python", "-m", "pytest", "-q", "--disable-warnings", "--tb=short", *step.split()],
                 cwd=project,
-                env={"PATH": os.environ["PATH"], **TEST_ENV},
+                env={"PATH": os.environ["PATH"], **DEFAULT_TEST_ENV},
                 capture_output=True,
                 text=True,
                 timeout=60,
@@ -101,17 +101,10 @@ async def check(cases: list[str]) -> int:
 # --- Paid reviews ------------------------------------------------------------
 
 
-async def allow_tests(tool_name, input_data, context):
-    """No human prompt here: the projects are ours, so running their tests is safe."""
-    if tool_name in ("mcp__review__run_tests", "StructuredOutput"):
-        return PermissionResultAllow()
-    return PermissionResultDeny(message=f"Tool {tool_name} is not allowed.")
-
-
 async def review(config: str, project: Path) -> dict:
     """Run one review and return its cost, duration, status and report."""
     async with ClaudeSDKClient(options=CONFIGS[config](project, allow_tests)) as client:
-        await client.query(QUESTIONS.get(config, TEAM_QUESTION))
+        await client.query(QUESTIONS.get(config) or review_question())
         async for message in client.receive_response():
             if isinstance(message, ResultMessage):
                 return to_record(message)
@@ -168,18 +161,15 @@ async def run_all(todo: list[tuple[str, str, int]], jobs: int) -> int:
 # --- Results -----------------------------------------------------------------
 
 
-def measure(record: dict, bugs: list[dict]) -> tuple[set[str], int]:
-    """Return the ids of the bugs found, and the number of findings matching no expected bug."""
+def measure(record: dict, bugs: list[dict]) -> tuple[set[str], int, int]:
+    """Return the ids of the bugs found, how many are misfiled, and how many findings match no bug."""
     if record["report"] is None:
-        return set(), 0
+        return set(), 0, 0
     report = Report.model_validate(record["report"])
     found = {bug["id"] for bug in bugs if is_found(bug, report)}
-    unlisted = 0
-    for finding in report.findings:
-        alone = Report(summary="", findings=[finding])
-        if not any(is_found(bug, alone) for bug in bugs):
-            unlisted += 1
-    return found, unlisted
+    misfiled = sum(is_misfiled(bug, report) for bug in bugs)
+    unlisted = sum(not any(matches(bug, finding) for bug in bugs) for finding in report.findings)
+    return found, misfiled, unlisted
 
 
 def summarize(records: list[dict], cases: dict[str, dict]) -> str:
@@ -189,26 +179,26 @@ def summarize(records: list[dict], cases: dict[str, dict]) -> str:
 
     header = (
         "| Configuration | Projet | Relectures | Sans rapport | Bugs trouvés (moyenne, min-max) "
-        "| Findings hors liste | Coût moyen | Durée moyenne |"
+        "| Mal classés | Findings hors liste | Coût moyen | Durée moyenne |"
     )
-    lines = [header, "|---|---|---|---|---|---|---|---|"]
+    lines = [header, "|---|---|---|---|---|---|---|---|---|"]
     details = []
     for (config, case), group in sorted(groups.items()):
         bugs = cases[case]["bugs"]
         measures = [measure(record, bugs) for record in group]
-        counts = [len(found) for found, _ in measures]
+        counts = [len(found) for found, _, _ in measures]
         failed = sum(record["report"] is None for record in group)
         # A review without a report finds no bug, but it must not lower the noise
-        noise = [count for record, (_, count) in zip(group, measures, strict=True) if record["report"]]
+        noise = [count for record, (_, _, count) in zip(group, measures, strict=True) if record["report"]]
         recall = f"{mean(counts):.1f}/{len(bugs)} ({min(counts)}-{max(counts)})" if bugs else "aucun bug planté"
         costs = [record["cost_usd"] for record in group if record["cost_usd"] is not None]
         lines.append(
-            f"| {config} | {case} ({cases[case]['role']}) | {len(group)} | {failed} | {recall} "
+            f"| {config} | {case} ({cases[case]['role']}) | {len(group)} | {failed} | {recall} | {mean(count for _, count, _ in measures):.1f} "
             f"| {f'{mean(noise):.1f}' if noise else '-'} | {f'{mean(costs):.2f} $' if costs else '-'} "
             f"| {mean(record['duration_s'] for record in group):.0f} s |"
         )
         for bug in bugs:
-            hits = sum(bug["id"] in found for found, _ in measures)
+            hits = sum(bug["id"] in found for found, _, _ in measures)
             if hits < len(group):
                 details.append(f"- {config}, {case} : `{bug['id']}` trouvé {hits} fois sur {len(group)}")
     if details:

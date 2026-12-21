@@ -4,6 +4,8 @@ from pathlib import Path
 
 from claude_agent_sdk import HookContext, HookInput, HookJSONOutput
 
+from review_crew.config import is_ignored
+
 
 def deny(reason: str) -> HookJSONOutput:
     return {
@@ -14,7 +16,7 @@ def deny(reason: str) -> HookJSONOutput:
         }
     }
 
-def make_block_sensitive_reads(root: Path):
+def make_block_sensitive_reads(root: Path, ignore: list[str] | None = None):
     """Build a PreToolUse hook that only allows reads inside `root`."""
     root = root.resolve()
 
@@ -42,6 +44,8 @@ def make_block_sensitive_reads(root: Path):
             return deny("Reading .env files is not allowed.")
         if any(part.startswith(".venv") for part in parts):
             return deny("Reading .venv files is not allowed.")
+        if is_ignored(path.relative_to(root), ignore or []):
+            return deny("This path is ignored by the project configuration.")
         return {}
 
     return block_sensitive_reads
