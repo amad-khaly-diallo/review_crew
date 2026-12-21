@@ -1,0 +1,5 @@
+{
+  "role": "clean",
+  "description": "Stock d'un petit magasin, sans bug planté et entièrement testé. Il mesure les fausses alertes.",
+  "bugs": []
+}

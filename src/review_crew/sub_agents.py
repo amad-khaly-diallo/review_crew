@@ -73,3 +73,14 @@ LEAD_PROMPT = (
     "with the category matching the agent that found it. Remove duplicates. "
     "Write the problem and fix fields in French."
 )
+
+# Same instructions as the three subagents, so that the comparison with the team is fair
+SOLO_PROMPT = (
+    "You review a project alone, in three passes: security, tests, quality. "
+    "Follow the instructions of each pass below.\n\n"
+    + "\n\n".join(f"# {name}\n{agent.prompt}" for name, agent in AGENTS.items())
+    + "\n\n# Final report\n"
+    "Return one final report in the requested structured format: a short summary in French, "
+    "and every finding in the findings list, with the category of the pass that found it. "
+    "Remove duplicates. Write the problem and fix fields in French."
+)

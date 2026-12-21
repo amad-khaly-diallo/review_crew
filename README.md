@@ -69,7 +69,7 @@ flowchart TD
 
 ## Les garde-fous
 
-Lecture seule. Les options du lead (`run_agent` dans `main.py`) interdisent `Bash`, `Write`, `Edit` et `NotebookEdit`. Les outils autorisés sont `Read`, `Grep`, `Glob`, `Agent` et `mcp__review__scan_secrets`. Le dossier relu sert de répertoire de travail (`cwd`).
+Lecture seule. Les options du lead (`team_options` dans `options.py`) interdisent `Bash`, `Write`, `Edit` et `NotebookEdit`. Les outils autorisés sont `Read`, `Grep`, `Glob`, `Agent` et `mcp__review__scan_secrets`. Le dossier relu sert de répertoire de travail (`cwd`). Les réglages Claude de l'utilisateur et ceux du projet relu sont ignorés (`setting_sources=[]`) : les seconds pourraient lancer des hooks.
 
 Hook de blocage des lectures sensibles. `make_block_sensitive_reads` dans `hooks.py` construit un hook `PreToolUse` branché sur `Read|Grep|Glob`. Il résout le chemin demandé, puis refuse tout chemin situé hors du dossier relu et tout chemin dont un élément commence par `.env` ou `.venv`.
 
@@ -135,6 +135,31 @@ Ce chiffre est à prendre avec prudence :
 - La correspondance par mots-clés est fragile. Un finding juste mais formulé autrement compte comme manqué. Un finding vague qui contient le bon mot compte comme trouvé.
 - Les prompts ont été ajustés en regardant ces mêmes bugs. Le prompt du `quality_reviewer` mentionne par exemple les conditions de bord. Le score risque donc de surestimer ce que l'équipe trouverait sur un autre projet.
 - Une seule exécution ne dit rien de la variance d'une relecture à l'autre.
+
+### Mesurer sur plusieurs projets
+
+`evals/cases/` contient trois petits projets versionnés, avec 18 bugs plantés :
+
+| Projet | Rôle | Bugs |
+|---|---|---|
+| `reservation` | réglage des prompts (version étendue de `sandbox/`) | 8 |
+| `billing` | contrôle : ne jamais régler les prompts en le regardant | 10 |
+| `inventory` | sans bug planté, pour compter les fausses alertes | 0 |
+
+Chaque bug de sécurité ou de qualité a une preuve dans `proofs/` : un test qui ne passe que si le bug est présent. Pour les bugs de la catégorie `tests`, un contrôle vérifie que la fonction n'apparaît dans aucun test.
+
+```bash
+uv run python evals/run.py --check      # vérifie les cas et les preuves, gratuit
+uv run python evals/run.py              # affiche les relectures prévues et leur coût maximal, gratuit
+uv run python evals/run.py --yes        # lance les relectures, payant
+uv run python evals/run.py --summary    # affiche le tableau des résultats, gratuit
+```
+
+Trois configurations se comparent avec `--configs` : `team` (l'équipe actuelle), `solo` (un seul agent, avec les mêmes consignes et le même budget) et `team-sonnet-quality` (`sonnet` pour le `quality_reviewer`). Une relecture déjà enregistrée dans `evals/results/` n'est pas relancée. Il faut donc vider ce dossier après un changement de prompt.
+
+Un finding hors liste n'est pas forcément faux : il peut signaler un vrai défaut non planté. Le chiffre le plus proche d'un taux de fausses alertes est celui d'`inventory`.
+
+Aucune relecture n'a encore été lancée sur ces cas.
 
 ## Limites connues
 

@@ -1,0 +1,30 @@
+{
+  "role": "tuning",
+  "description": "API FastAPI de réservation de terrains. Les prompts ont été réglés en regardant ce projet.",
+  "bugs": [
+    {"id": "sql-injection", "category": "security", "file": "routers/courts.py",
+     "keywords": ["injection sql", "sql injection", "f-string"],
+     "snippet": "text(f\"SELECT * FROM courts WHERE name ILIKE '%{name}%'\")"},
+    {"id": "hardcoded-admin-password", "category": "security", "file": "security.py",
+     "keywords": ["admin_password", "en dur", "hardcoded", "codé en dur", "mot de passe admin"],
+     "snippet": "ADMIN_PASSWORD = \"Adm1n-Club-2024!\""},
+    {"id": "expired-token-accepted", "category": "security", "file": "security.py",
+     "keywords": ["verify_exp", "expir"],
+     "snippet": "options={\"verify_exp\": False}"},
+    {"id": "booking-readable-by-anyone", "category": "security", "file": "routers/bookings.py",
+     "keywords": ["get_booking", "idor", "propriétaire", "appartenance", "autre utilisateur", "autres utilisateurs"],
+     "snippet": "def get_booking(booking_id: int, session: SessionDep, current_user: CurrentUser)"},
+    {"id": "untested-cancel-route", "category": "tests", "file": "routers/bookings.py",
+     "keywords": ["cancel_booking", "annulation", "delete"],
+     "snippet": "def cancel_booking(", "untested": ["cancel_booking", ".delete("]},
+    {"id": "slot-boundary", "category": "quality", "file": "data.py",
+     "keywords": ["<=", "chevauch", "adjacent", "overlap", "boundary"],
+     "snippet": "BookingDB.start_hour <= new_end"},
+    {"id": "max-price-boundary", "category": "quality", "file": "routers/courts.py",
+     "keywords": ["max_price"],
+     "snippet": "CourtDB.price_per_hour < max_price"},
+    {"id": "swallowed-exception", "category": "quality", "file": "emails.py",
+     "keywords": ["except", "avalé", "ignor", "swallow"],
+     "snippet": "        except Exception:\n            pass"}
+  ]
+}

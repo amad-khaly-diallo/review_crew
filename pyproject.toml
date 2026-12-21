@@ -30,4 +30,4 @@ pythonpath = ["evals"]
 
 [tool.ruff]
 line-length = 120
-extend-exclude = ["sandbox"]
+extend-exclude = ["sandbox", "evals/cases"]
