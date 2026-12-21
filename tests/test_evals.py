@@ -126,6 +126,6 @@ def test_options_of_each_configuration(tmp_path):
         assert "mcp__review__run_tests" not in options.allowed_tools
         assert "Bash" in options.disallowed_tools
 
-    stronger = team_options(tmp_path, quality_model="sonnet")
+    stronger = run.CONFIGS["team-sonnet-quality"](tmp_path)
     assert stronger.agents["quality_reviewer"].model == "sonnet"
     assert team.agents["quality_reviewer"].model == "haiku"

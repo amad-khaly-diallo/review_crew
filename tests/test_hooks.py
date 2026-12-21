@@ -62,3 +62,10 @@ def test_audit_log_stores_the_size_but_not_the_response(tmp_path, monkeypatch):
     assert entry["agent"] == "lead"
     assert entry["response_size"] == len("private content")
     assert "private content" not in line
+
+
+def test_ignored_paths_are_denied(tmp_path):
+    hook = hooks.make_block_sensitive_reads(tmp_path, ["migrations"])
+    for path, denied in [("migrations/1.py", True), ("migrations.py", False)]:
+        data = {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": path}}
+        assert bool(asyncio.run(hook(data, None, None))) is denied

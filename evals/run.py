@@ -19,12 +19,15 @@ from functools import partial
 from pathlib import Path
 from statistics import mean
 
-from claude_agent_sdk import ClaudeSDKClient, PermissionResultAllow, PermissionResultDeny, ResultMessage
+from claude_agent_sdk import ClaudeSDKClient, ResultMessage
 from pydantic import ValidationError
 from score import is_found, is_misfiled, matches
 
-from review_crew.options import MAX_BUDGET_USD, solo_options, team_options
+from review_crew.config import Models, ProjectConfig
+from review_crew.options import review_question, solo_options, team_options
+from review_crew.permissions import allow_tests
 from review_crew.report import Report
+from review_crew.tools import DEFAULT_TEST_ENV
 
 CASES_DIR = Path(__file__).resolve().parent / "cases"
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
@@ -33,13 +36,10 @@ REVIEW_TIMEOUT_S = 15 * 60
 CONFIGS = {
     "team": team_options,
     "solo": solo_options,
-    "team-sonnet-quality": partial(team_options, quality_model="sonnet"),
+    "team-sonnet-quality": partial(team_options, config=ProjectConfig(models=Models(quality_reviewer="sonnet"))),
 }
 QUESTIONS = {"solo": "Review the project. Run the test suite with run_tests."}
-TEAM_QUESTION = "Review the project. The test_reviewer must run the test suite with run_tests."
-
-# The variables that the run_tests tool gives to the reviewed project
-TEST_ENV = {"JWT_SECRET_KEY": "test-secret", "DATABASE_URL": "sqlite:///./test.db"}
+MAX_BUDGET_USD = ProjectConfig().budget_usd
 
 
 def case_names() -> list[str]:
@@ -78,7 +78,7 @@ def check_case(name: str) -> str | None:
             result = subprocess.run(
                 [project / ".venv/bin/python", "-m", "pytest", "-q", "--disable-warnings", "--tb=short", *step.split()],
                 cwd=project,
-                env={"PATH": os.environ["PATH"], **TEST_ENV},
+                env={"PATH": os.environ["PATH"], **DEFAULT_TEST_ENV},
                 capture_output=True,
                 text=True,
                 timeout=60,
@@ -101,17 +101,10 @@ async def check(cases: list[str]) -> int:
 # --- Paid reviews ------------------------------------------------------------
 
 
-async def allow_tests(tool_name, input_data, context):
-    """No human prompt here: the projects are ours, so running their tests is safe."""
-    if tool_name in ("mcp__review__run_tests", "StructuredOutput"):
-        return PermissionResultAllow()
-    return PermissionResultDeny(message=f"Tool {tool_name} is not allowed.")
-
-
 async def review(config: str, project: Path) -> dict:
     """Run one review and return its cost, duration, status and report."""
     async with ClaudeSDKClient(options=CONFIGS[config](project, allow_tests)) as client:
-        await client.query(QUESTIONS.get(config, TEAM_QUESTION))
+        await client.query(QUESTIONS.get(config) or review_question())
         async for message in client.receive_response():
             if isinstance(message, ResultMessage):
                 return to_record(message)

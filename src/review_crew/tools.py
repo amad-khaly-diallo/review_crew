@@ -8,16 +8,23 @@ from typing import Any
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
+from review_crew.changes import Changes
+from review_crew.config import ProjectConfig, is_ignored
+
+# Used when the reviewed project does not define its own [test_env]
+DEFAULT_TEST_ENV = {"JWT_SECRET_KEY": "test-secret", "DATABASE_URL": "sqlite:///./test.db"}
+
 SECRET_PATTERN = re.compile(
     r"""^\s*[\w.]*(password|secret|api_key|token)\w*(\s*:\s*[^=]+)?\s*=\s*["'][^"']+["']""",
     re.IGNORECASE,
 )
 
 
-def find_secrets(root: Path) -> list[dict]:
+def find_secrets(root: Path, ignore: list[str] | None = None) -> list[dict]:
     findings = []
     for path in root.rglob("*.py"):
-        if ".venv" in path.relative_to(root).parts:
+        relative_path = path.relative_to(root)
+        if ".venv" in relative_path.parts or is_ignored(relative_path, ignore or []):
             continue  # never scan installed packages
         text = path.read_text(encoding="utf-8", errors="replace")
         for number, line in enumerate(text.splitlines(), start=1):
@@ -32,9 +39,10 @@ def find_secrets(root: Path) -> list[dict]:
     return findings
 
 
-def make_review_server(root: Path):
+def make_review_server(root: Path, config: ProjectConfig | None = None, changes: Changes | None = None):
     """Build the MCP server whose tools work on the folder `root`."""
     root = root.resolve()
+    config = config or ProjectConfig()
 
     @tool(
         "run_tests",
@@ -54,18 +62,14 @@ def make_review_server(root: Path):
                 command,
                 check=False,
                 cwd=root,
-                env={
-                    "PATH": os.environ["PATH"],
-                    "JWT_SECRET_KEY": "test-secret",
-                    "DATABASE_URL": "sqlite:///./test.db",  # your working value
-                },
+                env={"PATH": os.environ["PATH"], **DEFAULT_TEST_ENV, **config.test_env},
                 capture_output=True,
                 text=True,
-                timeout=30,
+                timeout=config.test_timeout_s,
             )
         except subprocess.TimeoutExpired:
             return {
-                "content": [{"type": "text", "text": "pytest timed out after 30 s"}],
+                "content": [{"type": "text", "text": f"pytest timed out after {config.test_timeout_s} s"}],
                 "is_error": True,
             }
         except OSError as error:
@@ -90,8 +94,18 @@ def make_review_server(root: Path):
         {},
     )
     async def scan_secrets_tool(args):
-        findings = find_secrets(root)
+        findings = find_secrets(root, config.ignore)
         text = json.dumps(findings, indent=2) if findings else "No hard-coded secrets found."
         return {"content": [{"type": "text", "text": text}]}
 
-    return create_sdk_mcp_server(name="review", tools=[scan_secrets_tool, run_tests])
+    tools = [scan_secrets_tool, run_tests]
+
+    if changes:
+
+        @tool("get_diff", f"Return the git diff of the reviewed branch since {changes.base}. Takes no arguments.", {})
+        async def get_diff(args):
+            return {"content": [{"type": "text", "text": changes.diff}]}
+
+        tools.append(get_diff)
+
+    return create_sdk_mcp_server(name="review", tools=tools)

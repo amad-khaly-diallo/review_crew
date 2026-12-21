@@ -1,0 +1,58 @@
+name: review-crew
+description: Review a pull request with a team of read-only Claude agents and comment the result.
+
+inputs:
+  anthropic-api-key:
+    description: Anthropic API key. Each review is billed to it.
+    required: true
+  path:
+    description: Folder of the project to review.
+    default: .
+  fail-on:
+    description: Lowest severity that fails the job (critical, high, medium or low).
+    default: high
+  allow-tests:
+    description: Set to "true" to run the project's tests. They need a .venv with pytest in the project.
+    default: "false"
+  github-token:
+    description: Token used to comment. It needs the pull-requests write permission.
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v6
+    - name: Review the changes and comment
+      shell: bash
+      env:
+        ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        ACTION_PATH: ${{ github.action_path }}
+        REVIEW_PATH: ${{ inputs.path }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        ALLOW_TESTS: ${{ inputs.allow-tests }}
+        BASE_REF: ${{ github.base_ref }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        if [ -z "$PR_NUMBER" ]; then
+          echo "::error::review-crew only runs on the pull_request event"
+          exit 2
+        fi
+        comment="$RUNNER_TEMP/review-crew.md"
+        options=(--ci --diff "origin/$BASE_REF" --fail-on "$FAIL_ON" --markdown "$comment")
+        if [ "$ALLOW_TESTS" = "true" ]; then options+=(--allow-tests); fi
+
+        code=0
+        uv run --no-dev --project "$ACTION_PATH" review-crew "$REVIEW_PATH" "${options[@]}" || code=$?
+
+        if [ -f "$comment" ]; then
+          # Update the previous comment instead of adding one at each push
+          previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
+            --jq '.[] | select(.user.type == "Bot" and (.body | startswith("<!-- review-crew -->"))) | .id' | head -n 1)
+          if [ -n "$previous" ]; then
+            gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$previous" -F "body=@$comment"
+          else
+            gh api --silent "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" -F "body=@$comment"
+          fi
+        fi
+        exit "$code"

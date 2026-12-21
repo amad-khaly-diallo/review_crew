@@ -1,0 +1,4 @@
+# Settings used when review-crew reviews its own repository
+budget_usd = 0.30
+# The planted bugs are there on purpose
+ignore = ["sandbox", "evals/cases", "evals/results", "reports"]

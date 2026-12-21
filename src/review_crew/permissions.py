@@ -16,3 +16,21 @@ async def ask_before_running(
     if tool_name == "StructuredOutput":
         return PermissionResultAllow()
     return PermissionResultDeny(message=f"Tool {tool_name} is not allowed.")
+
+
+async def allow_tests(
+    tool_name: str, input_data: dict[str, Any], context: Any
+) -> PermissionResultAllow | PermissionResultDeny:
+    """Run the tests without asking. Only for projects whose code you trust."""
+    if tool_name in ("mcp__review__run_tests", "StructuredOutput"):
+        return PermissionResultAllow()
+    return PermissionResultDeny(message=f"Tool {tool_name} is not allowed.")
+
+
+async def refuse_tests(
+    tool_name: str, input_data: dict[str, Any], context: Any
+) -> PermissionResultAllow | PermissionResultDeny:
+    """Never run the tests, and never ask."""
+    if tool_name == "StructuredOutput":
+        return PermissionResultAllow()
+    return PermissionResultDeny(message=f"Tool {tool_name} is not allowed.")
