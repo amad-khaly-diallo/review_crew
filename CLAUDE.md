@@ -33,18 +33,25 @@ They use an in-memory SQLite database unless `TEST_DATABASE_URL` is set. Beware 
 
 ## Architecture
 
-`main.py:run_agent` wires everything into one `ClaudeAgentOptions`. The reviewed folder (`target`) is the agents' `cwd` and is passed to factories that close over it (`make_review_server`, `make_block_sensitive_reads`). `reports/` and `audit.jsonl`, in contrast, are resolved from `__file__` to this repo's root.
+`options.py:team_options` wires everything into one `ClaudeAgentOptions`; `main.py` runs the interactive review and `evals/run.py` reuses the same options without a human. The reviewed folder (`target`) is the agents' `cwd` and is passed to factories that close over it (`make_review_server`, `make_block_sensitive_reads`). `reports/` and `audit.jsonl`, in contrast, are resolved from `__file__` to this repo's root.
 
 Tool access is controlled in several places that must agree. To add or change a tool, check each one:
 
 1. The tool itself, registered in `make_review_server` (`tools.py`) and exposed as `mcp__review__<name>`.
 2. The `tools` list of each subagent in `AGENTS` (`sub_agents.py`), plus its prompt.
-3. `allowed_tools` / `disallowed_tools` in `main.py`. Tools in `allowed_tools` run without asking.
+3. `allowed_tools` / `disallowed_tools` in `options.py`. Tools in `allowed_tools` run without asking.
 4. `ask_before_running` (`permissions.py`), the `can_use_tool` callback for anything not pre-approved. It denies unknown tools by default. `run_tests` is deliberately left out of `allowed_tools` so that it reaches this human prompt; `StructuredOutput` must stay allowed here or no report is returned.
 5. Hooks (`hooks.py`): `PreToolUse` on `Read|Grep|Glob` blocks `.env*`, `.venv*` and paths outside the target; `PostToolUse` logs every call to `audit.jsonl`.
 
-The `Report` Pydantic model (`report.py`) is the shared contract: its JSON schema is the lead's `output_format`, `main.py` validates and saves it, and `evals/score.py` parses it. The severity values are repeated in `SEVERITY_ORDER` (`main.py`) and in the subagent prompts; the category values are repeated in `evals/expected.json`.
+The `Report` Pydantic model (`report.py`) is the shared contract: its JSON schema is the lead's `output_format`, `main.py` validates and saves it, and `evals/score.py` parses it. The severity values are repeated in `SEVERITY_ORDER` (`main.py`) and in the subagent prompts; the category values are repeated in the `expected.json` files.
 
 ## Evaluation
 
 `sandbox/` is a gitignored FastAPI reservation API with deliberately planted bugs, listed in `evals/expected.json`. Do not fix them: they are the eval's ground truth. A bug counts as found when one finding matches its file suffix, category and at least one keyword. Reports up to 2026-12-15 score 4/5 because `slot-boundary` (`<=` in `is_slot_taken`, `sandbox/data.py`) was only planted afterwards.
+
+`evals/cases/<name>/` holds the versioned cases measured by `evals/run.py`: `project/` (what the agents see, copied to a temp folder), `expected.json` and `proofs/`. `--check`, `--summary` and a run without options are free; `--yes` makes paid API calls, so ask first.
+
+- Each bug needs a `snippet` found exactly once in its file, and a `test_<id>` in `proofs/test_bugs.py` that passes only while the bug exists (`untested` words instead for the `tests` category). Keep hints about the bugs out of `project/`.
+- `billing` is the holdout: never tune prompts by looking at it.
+- Results in `evals/results/` are reused, not recomputed. Clear them after changing a prompt, a model or a case.
+- `SOLO_PROMPT` is built from the subagent prompts, so the solo/team comparison stays fair when they change.

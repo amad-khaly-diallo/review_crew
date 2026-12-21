@@ -5,47 +5,19 @@ from pathlib import Path
 
 from claude_agent_sdk import (
     AssistantMessage,
-    ClaudeAgentOptions,
     ClaudeSDKClient,
-    HookMatcher,
     ResultMessage,
     TextBlock,
 )
 
-from review_crew.hooks import log_tool_use, make_block_sensitive_reads
-from review_crew.permissions import ask_before_running
+from review_crew.options import team_options
 from review_crew.report import Report
-from review_crew.sub_agents import AGENTS, LEAD_PROMPT
-from review_crew.tools import make_review_server
 
 REPORTS_DIR = Path(__file__).resolve().parents[2] / "reports"
 
 async def run_agent(target: Path, resume_id: str | None = None):
-    
-    options = ClaudeAgentOptions(
-        system_prompt=LEAD_PROMPT,
-        model="haiku",
-        cwd=target,
-        allowed_tools=["Read", "Grep", "Glob", "Agent", "mcp__review__scan_secrets"],
-        disallowed_tools=["Bash", "Write", "Edit", "NotebookEdit"],
-        permission_mode="default",
-        can_use_tool=ask_before_running,
-        output_format={"type": "json_schema", "schema": Report.model_json_schema()},
-        max_turns=10,
-        max_budget_usd=0.60,
-        mcp_servers={"review": make_review_server(target)},
-        agents=AGENTS,
-        resume=resume_id,
-        hooks={
-            "PreToolUse": [
-                HookMatcher(matcher="Read|Grep|Glob", hooks=[make_block_sensitive_reads(target)])
-            ],
-            "PostToolUse": [
-                HookMatcher(hooks=[log_tool_use])
-            ]
-        }
-    )
-    
+    options = team_options(target, resume=resume_id)
+
     SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 
     async with ClaudeSDKClient(options=options) as client:
