@@ -30,12 +30,12 @@ def to_text(report: Report) -> str:
 
 
 def escape(text: str) -> str:
-    """Make agent text safe in a GitHub comment: no HTML, and no "@router" notifying a stranger."""
+    """Make agent text safe in a GitHub comment: no HTML, no link, and no "@router" notifying a stranger."""
     parts = " ".join(text.split()).split("`")
-    if len(parts) % 2 == 0:  # an unclosed backtick protects nothing
+    if len(parts) % 2 == 0:  # one backtick is not closed: replace them all
         parts = ["'".join(parts)]
     for index in range(0, len(parts), 2):  # odd parts are inside backticks
-        parts[index] = parts[index].replace("<", "&lt;").replace("@", "@\u200b")
+        parts[index] = parts[index].replace("<", "&lt;").replace("[", "\\[").replace("@", "@\u200b")
     return "`".join(parts)
 
 

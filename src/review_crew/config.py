@@ -3,6 +3,8 @@ from pathlib import Path, PurePosixPath
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from review_crew.changes import read_file_at
+
 CONFIG_FILE = ".review-crew.toml"
 
 
@@ -37,13 +39,20 @@ class ProjectConfig(BaseModel):
         return [str(path) for path in cleaned]
 
 
-def load_config(root: Path) -> ProjectConfig:
-    path = root / CONFIG_FILE
-    if not path.is_file():
-        return ProjectConfig()
+def load_config(root: Path, base: str | None = None) -> ProjectConfig:
+    """Read the configuration of a project.
+
+    With `base`, read it from that branch: otherwise a pull request could change the
+    configuration to hide its own files from the review.
+    """
     try:
-        return ProjectConfig.model_validate(tomllib.loads(path.read_text(encoding="utf-8")))
-    except (tomllib.TOMLDecodeError, UnicodeDecodeError, ValidationError) as error:
+        if base is not None:
+            text = read_file_at(root, base, CONFIG_FILE)
+        else:
+            path = root / CONFIG_FILE
+            text = path.read_text(encoding="utf-8") if path.is_file() else None
+        return ProjectConfig.model_validate(tomllib.loads(text or ""))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, ValidationError) as error:
         raise ConfigError(f"{CONFIG_FILE}: {error}") from error
 
 

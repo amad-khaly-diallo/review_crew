@@ -18,7 +18,7 @@ REPORTS_DIR = Path(__file__).resolve().parents[2] / "reports"
 
 EXIT_OK = 0
 EXIT_BLOCKING_FINDING = 1
-EXIT_NO_REPORT = 2  # argparse also exits with 2 on a wrong command line
+EXIT_ERROR = 2  # no report, or a wrong option, file or branch (argparse uses 2 too)
 
 
 async def run_review(client: ClaudeSDKClient, question: str) -> Report | None:
@@ -101,7 +101,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--markdown", metavar="FILE", type=Path, help="also write the report as a GitHub comment")
     args = parser.parse_args(argv)
-    if args.resume and (args.diff or args.ci or args.markdown):
+    if args.resume and (args.diff is not None or args.ci or args.markdown):
         parser.error("--resume only reopens a conversation: it cannot be used with --diff, --ci or --markdown")
     if args.fail_on and not args.ci:
         parser.error("--fail-on needs --ci")
@@ -114,22 +114,23 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 def run(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
-        config = load_config(args.target)
-        changes = read_changes(args.target, args.diff, config.ignore) if args.diff else None
+        config = load_config(args.target, args.diff)
+        changes = read_changes(args.target, args.diff, config.ignore) if args.diff is not None else None
     except (ConfigError, DiffError) as error:
         print(f"Error: {error}", file=sys.stderr)
-        return EXIT_NO_REPORT
+        return EXIT_ERROR
 
     if changes and not changes.files:
         report = Report(summary=f"Aucun fichier à relire depuis {changes.base}.", findings=[])
         print(report.summary)
     else:
+        can_run_tests = args.allow_tests or not args.ci
         if args.allow_tests:
             permission = allow_tests
         else:
-            permission = refuse_tests if args.ci else ask_before_running
+            permission = ask_before_running if can_run_tests else refuse_tests
         options = team_options(args.target, permission, args.resume, config, changes)
-        question = None if args.resume else review_question(changes, run_tests=permission is not refuse_tests)
+        question = None if args.resume else review_question(changes, run_tests=can_run_tests)
         report = asyncio.run(run_agent(options, question, changes, interactive=not args.ci))
 
     if report and args.markdown:
@@ -137,7 +138,7 @@ def run(argv: list[str] | None = None) -> int:
     if not args.ci:
         return EXIT_OK
     if report is None:
-        return EXIT_NO_REPORT
+        return EXIT_ERROR
     return EXIT_BLOCKING_FINDING if reaches(report, args.fail_on or "high") else EXIT_OK
 
 

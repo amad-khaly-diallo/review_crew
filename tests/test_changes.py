@@ -4,6 +4,7 @@ import pytest
 
 from review_crew import changes
 from review_crew.changes import Changes, DiffError, keep_changed_files, read_changes
+from review_crew.config import load_config
 from review_crew.report import Finding, Report
 
 
@@ -91,3 +92,12 @@ def test_findings_outside_the_changes_are_dropped():
     report = Report(summary="", findings=[finding(f) for f in ["a.py", "/tmp/shop/a.py", "ba.py", "b.py"]])
     kept = keep_changed_files(report, Changes(base="main", files=["a.py"], diff=""))
     assert [f.file for f in kept.findings] == ["a.py", "/tmp/shop/a.py"]
+
+
+def test_a_branch_cannot_change_the_configuration_of_its_own_review(repo):
+    (repo / ".review-crew.toml").write_text('ignore = ["changed.py"]')
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "hide my file")
+    assert load_config(repo).ignore == ["changed.py"]
+    assert load_config(repo, "main").ignore == []
+    assert load_config(repo, "work").ignore == ["changed.py"]

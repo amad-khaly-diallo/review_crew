@@ -6,13 +6,13 @@ inputs:
     description: Anthropic API key. Each review is billed to it.
     required: true
   path:
-    description: Folder of the project to review.
+    description: 'Folder of the project to review. Check it out with "fetch-depth: 0".'
     default: .
   fail-on:
     description: Lowest severity that fails the job (critical, high, medium or low).
     default: high
   allow-tests:
-    description: Set to "true" to run the project's tests. They need a .venv with pytest in the project.
+    description: Set to "true" to run the project's tests, only if you trust everyone who can push. They need a .venv with pytest in the project.
     default: "false"
   github-token:
     description: Token used to comment. It needs the pull-requests write permission.
@@ -34,7 +34,8 @@ runs:
         BASE_REF: ${{ github.base_ref }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
       run: |
-        if [ -z "$PR_NUMBER" ]; then
+        # pull_request_target would give the secrets to the code of any fork
+        if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
           echo "::error::review-crew only runs on the pull_request event"
           exit 2
         fi

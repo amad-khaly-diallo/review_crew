@@ -1,7 +1,8 @@
 import pytest
 
-from review_crew.config import ConfigError, load_config
+from review_crew.config import ConfigError, Models, load_config
 from review_crew.options import GET_DIFF, team_options
+from review_crew.sub_agents import AGENTS
 
 
 def write(folder, text):
@@ -33,3 +34,7 @@ def test_settings_reach_the_options(tmp_path):
 def test_wrong_files_are_refused(tmp_path, text):
     with pytest.raises(ConfigError, match=r"\.review-crew\.toml"):
         load_config(write(tmp_path, text))
+
+
+def test_every_agent_has_a_model():
+    assert set(Models.model_fields) == {"lead", *AGENTS}

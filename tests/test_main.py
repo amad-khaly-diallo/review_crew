@@ -1,7 +1,11 @@
+import json
+
 import pytest
+from claude_agent_sdk import ResultMessage
 
 from review_crew import main
 from review_crew.changes import Changes
+from review_crew.config import ProjectConfig
 from review_crew.permissions import allow_tests, ask_before_running, refuse_tests
 from review_crew.report import Finding, Report
 
@@ -51,6 +55,7 @@ def test_tests_only_run_with_an_agreement(agent, tmp_path, args, permission, int
 
 def test_diff_mode_gives_the_diff_tool_to_every_agent(agent, tmp_path, monkeypatch):
     monkeypatch.setattr(main, "read_changes", lambda *args: Changes("main", ["a.py"], "diff"))
+    monkeypatch.setattr(main, "load_config", lambda *args: ProjectConfig())
     main.run([str(tmp_path), "--ci", "--diff", "main"])
     assert "- a.py" in agent["question"]
     for reviewer in agent["options"].agents.values():
@@ -59,6 +64,7 @@ def test_diff_mode_gives_the_diff_tool_to_every_agent(agent, tmp_path, monkeypat
 
 def test_no_change_costs_nothing(agent, tmp_path, monkeypatch):
     monkeypatch.setattr(main, "read_changes", lambda *args: Changes("main", [], ""))
+    monkeypatch.setattr(main, "load_config", lambda *args: ProjectConfig())
     comment = tmp_path / "comment.md"
     assert main.run([str(tmp_path), "--ci", "--diff", "main", "--markdown", str(comment)]) == 0
     assert "options" not in agent
@@ -81,3 +87,53 @@ def test_problems_are_reported_without_a_traceback(agent, tmp_path, capsys):
     (tmp_path / ".review-crew.toml").write_text("budget = 1")
     assert main.run([str(tmp_path)]) == 2
     assert ".review-crew.toml" in capsys.readouterr().err
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    """Replace the SDK client. The test chooses the result message."""
+    values = {"subtype": "success", "duration_ms": 1, "duration_api_ms": 1, "is_error": False, "num_turns": 1}
+
+    class FakeClient:
+        def __init__(self, options):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def query(self, question):
+            pass
+
+        async def receive_response(self):
+            yield ResultMessage(**values, session_id="abc")
+
+    monkeypatch.setattr(main, "ClaudeSDKClient", FakeClient)
+    monkeypatch.setattr(main, "REPORTS_DIR", tmp_path / "reports")
+    return values
+
+
+def test_a_whole_ci_review(client, tmp_path, monkeypatch, capsys):
+    other = HIGH.model_copy(update={"file": "other.py"})
+    client["structured_output"] = Report(summary="ok", findings=[HIGH, other]).model_dump()
+    monkeypatch.setattr(main, "read_changes", lambda *args: Changes("main", ["a.py"], "diff"))
+    monkeypatch.setattr(main, "load_config", lambda *args: ProjectConfig())
+    comment = tmp_path / "comment.md"
+
+    assert main.run([str(tmp_path), "--ci", "--diff", "main", "--markdown", str(comment)]) == 1
+
+    assert "other.py" not in capsys.readouterr().out
+    assert "`a.py`" in comment.read_text(encoding="utf-8")
+    [saved] = (tmp_path / "reports").glob("report-*.json")
+    assert len(json.loads(saved.read_text(encoding="utf-8"))["findings"]) == 2
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"is_error": True, "subtype": "error_max_turns"}, {"structured_output": None}, {"structured_output": {"a": 1}}],
+)
+def test_a_review_without_a_valid_report_fails(client, tmp_path, changes):
+    client.update(changes)
+    assert main.run([str(tmp_path), "--ci"]) == 2

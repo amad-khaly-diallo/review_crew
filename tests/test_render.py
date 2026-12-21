@@ -37,6 +37,7 @@ def test_empty_report():
         ("@router <img>", "@\u200brouter &lt;img>"),
         ("`@router <b>` et @bob", "`@router <b>` et @\u200bbob"),
         ("ouvert ` @bob", "ouvert ' @\u200bbob"),
+        ("![x](http://a.b)", "!\\[x](http://a.b)"),
         ("deux\nlignes", "deux lignes"),
     ],
 )
@@ -49,3 +50,9 @@ def test_long_comment_is_truncated(monkeypatch):
     text = render.to_markdown(report("high", "low", "low", problem="x" * 90))
     assert len(text) < 250
     assert "tronqué" in text
+
+
+def test_text_report():
+    lines = render.to_text(report("low", "high")).splitlines()
+    assert lines[:2] == ["Résumé", "[high] (quality) high.py:3"]
+    assert lines[3] == "  Fix: Corriger"

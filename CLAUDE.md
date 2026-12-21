@@ -12,6 +12,7 @@ A learning project built on the Claude Agent SDK for Python: a lead agent and th
 uv sync                                                 # Python >= 3.13; needs ANTHROPIC_API_KEY in the environment
 uv run review-crew sandbox                              # full review, then a follow-up question loop
 uv run review-crew sandbox --resume "$(cat reports/last-session.txt)"   # follow-up questions only
+uv run review-crew . --ci --diff main                   # review this branch without prompts (paid)
 uv run python evals/score.py reports/report-<stamp>.json                # score a report against the planted bugs
 ```
 
@@ -41,9 +42,13 @@ Tool access is controlled in several places that must agree. To add or change a 
 2. The `tools` list of each subagent in `AGENTS` (`sub_agents.py`), plus its prompt.
 3. `allowed_tools` / `disallowed_tools` in `options.py`. Tools in `allowed_tools` run without asking.
 4. `ask_before_running` (`permissions.py`), the `can_use_tool` callback for anything not pre-approved. It denies unknown tools by default. `run_tests` is deliberately left out of `allowed_tools` so that it reaches this human prompt; `StructuredOutput` must stay allowed here or no report is returned.
-5. Hooks (`hooks.py`): `PreToolUse` on `Read|Grep|Glob` blocks `.env*`, `.venv*` and paths outside the target; `PostToolUse` logs every call to `audit.jsonl`.
+5. Hooks (`hooks.py`): `PreToolUse` on `Read|Grep|Glob` blocks `.env*`, `.venv*`, ignored paths and paths outside the target. It only sees the requested path, so the `Read(...)` rules in `disallowed_tools` are what hides these files from a folder-wide Grep (checked with a real run: do not remove them); `PostToolUse` logs every call to `audit.jsonl`.
 
 The `Report` Pydantic model (`report.py`) is the shared contract: its JSON schema is the lead's `output_format`, `main.py` validates and saves it, and `evals/score.py` parses it. The severity values are repeated in `SEVERITY_ORDER` (`main.py`) and in the subagent prompts; the category values are repeated in the `expected.json` files.
+
+`--diff BASE` (`changes.py`) adds the `get_diff` MCP tool, changes the question sent to the lead, and drops findings about untouched files. Without it, prompts and tools must stay identical to what the evals measured. In this mode `.review-crew.toml` (`config.py`) is read from BASE, never from the branch under review.
+
+`--ci` never prompts: `run_tests` is refused unless `--allow-tests`. Exit codes: 0 ok, 1 blocking finding, 2 error or no report. `action.yml` wraps this for GitHub.
 
 ## Evaluation
 

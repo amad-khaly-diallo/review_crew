@@ -32,13 +32,25 @@ def git(root: Path, *args: str) -> str:
     return result.stdout
 
 
-def read_changes(root: Path, base: str, ignore: list[str]) -> Changes:
-    """Read what changed in `root` since it left `base`, uncommitted changes to tracked files included."""
+def resolve_commit(root: Path, base: str) -> str:
     git(root, "rev-parse", "--git-dir")  # a clear message when the folder is not in a git repository
     try:
-        commit = git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{base}^{{commit}}").strip()
+        return git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{base}^{{commit}}").strip()
     except DiffError as error:
         raise DiffError(f"unknown branch or commit: {base}") from error
+
+
+def read_file_at(root: Path, base: str, name: str) -> str | None:
+    """Return the content that a file of `root` has in `base`, or None if it does not exist there."""
+    commit = resolve_commit(root, base)
+    if not git(root, "ls-tree", "--name-only", commit, "--", name):
+        return None
+    return git(root, "show", f"{commit}:./{name}")
+
+
+def read_changes(root: Path, base: str, ignore: list[str]) -> Changes:
+    """Read what changed in `root` since it left `base`, uncommitted changes to tracked files included."""
+    commit = resolve_commit(root, base)
     # The reviewed repository must not be able to run its own diff programs
     command = ["diff", "--merge-base", "--relative", "--no-ext-diff", "--no-textconv"]
     paths = ["--", ".", *EXCLUDED, *(f":(exclude,literal){path}" for path in ignore)]
