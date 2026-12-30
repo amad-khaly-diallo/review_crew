@@ -42,7 +42,7 @@ Tool access is controlled in several places that must agree. To add or change a 
 2. The `tools` list of each subagent in `AGENTS` (`sub_agents.py`), plus its prompt.
 3. `allowed_tools` / `disallowed_tools` in `options.py`. Tools in `allowed_tools` run without asking.
 4. `ask_before_running` (`permissions.py`), the `can_use_tool` callback for anything not pre-approved. It denies unknown tools by default. `run_tests` is deliberately left out of `allowed_tools` so that it reaches this human prompt; `StructuredOutput` must stay allowed here or no report is returned.
-5. Hooks (`hooks.py`): `PreToolUse` on `Read|Grep|Glob` blocks `.env*`, `.venv*`, ignored paths and paths outside the target. It only sees the requested path, so the `Read(...)` rules in `disallowed_tools` are what hides these files from a folder-wide Grep (checked with a real run: do not remove them); `PostToolUse` logs every call to `audit.jsonl`.
+5. Hooks (`hooks.py`): `PreToolUse` on `Read|Grep|Glob` blocks `.env*`, `.venv*`, ignored paths and paths outside the target. It only sees the requested path, so the `Read(...)` rules in `disallowed_tools` are what hides these files from a folder-wide Grep (checked with a real run: do not remove them); `PreToolUse` on `Agent` refuses `run_in_background`, otherwise the lead may return an empty report before the subagents finish (seen in CI); `PostToolUse` logs every call to `audit.jsonl`.
 
 The `Report` Pydantic model (`report.py`) is the shared contract: its JSON schema is the lead's `output_format`, `main.py` validates and saves it, and `evals/score.py` parses it. The severity values are repeated in `SEVERITY_ORDER` (`main.py`) and in the subagent prompts; the category values are repeated in the `expected.json` files.
 

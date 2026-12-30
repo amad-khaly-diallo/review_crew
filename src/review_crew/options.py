@@ -5,7 +5,7 @@ from claude_agent_sdk import CanUseTool, ClaudeAgentOptions, HookMatcher
 
 from review_crew.changes import Changes
 from review_crew.config import ProjectConfig
-from review_crew.hooks import log_tool_use, make_block_sensitive_reads
+from review_crew.hooks import keep_subagents_in_foreground, log_tool_use, make_block_sensitive_reads
 from review_crew.permissions import ask_before_running
 from review_crew.report import Report
 from review_crew.sub_agents import AGENTS, LEAD_PROMPT, SOLO_PROMPT
@@ -51,7 +51,8 @@ def team_options(
         resume=resume,
         hooks={
             "PreToolUse": [
-                HookMatcher(matcher="Read|Grep|Glob", hooks=[make_block_sensitive_reads(target, config.ignore)])
+                HookMatcher(matcher="Read|Grep|Glob", hooks=[make_block_sensitive_reads(target, config.ignore)]),
+                HookMatcher(matcher="Agent", hooks=[keep_subagents_in_foreground]),
             ],
             "PostToolUse": [HookMatcher(hooks=[log_tool_use])],
         },
