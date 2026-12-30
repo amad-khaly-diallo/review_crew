@@ -6,9 +6,9 @@ from claude_agent_sdk import CanUseTool, ClaudeAgentOptions, HookMatcher
 from review_crew.changes import Changes
 from review_crew.config import ProjectConfig
 from review_crew.hooks import keep_subagents_in_foreground, log_tool_use, make_block_sensitive_reads
-from review_crew.permissions import ask_before_running
-from review_crew.report import Report
-from review_crew.sub_agents import AGENTS, LEAD_PROMPT, SOLO_PROMPT
+from review_crew.permissions import ask_before_running, refuse_tests
+from review_crew.report import Report, Verdicts
+from review_crew.sub_agents import AGENTS, LEAD_PROMPT, SOLO_PROMPT, VERIFIER_PROMPT
 from review_crew.tools import make_review_server
 
 GET_DIFF = "mcp__review__get_diff"
@@ -29,8 +29,6 @@ def team_options(
         name: replace(agent, model=getattr(config.models, name), tools=[*agent.tools, *diff_tools])
         for name, agent in AGENTS.items()
     }
-    # The hook checks the requested path. These rules also hide the files from a Grep or a Glob on a whole folder.
-    hidden = ["**/.env*", "**/.venv/**", *config.ignore, *(f"{path}/**" for path in config.ignore)]
 
     return ClaudeAgentOptions(
         system_prompt=LEAD_PROMPT,
@@ -40,7 +38,7 @@ def team_options(
         # change the results from one machine to another, the second can run hooks.
         setting_sources=[],
         allowed_tools=["Read", "Grep", "Glob", "Agent", "mcp__review__scan_secrets", *diff_tools],
-        disallowed_tools=["Bash", "Write", "Edit", "NotebookEdit", *(f"Read({pattern})" for pattern in hidden)],
+        disallowed_tools=forbidden_tools(config),
         permission_mode="default",
         can_use_tool=can_use_tool,
         output_format={"type": "json_schema", "schema": Report.model_json_schema()},
@@ -51,11 +49,41 @@ def team_options(
         resume=resume,
         hooks={
             "PreToolUse": [
-                HookMatcher(matcher="Read|Grep|Glob", hooks=[make_block_sensitive_reads(target, config.ignore)]),
+                read_guard(target, config),
                 HookMatcher(matcher="Agent", hooks=[keep_subagents_in_foreground]),
             ],
             "PostToolUse": [HookMatcher(hooks=[log_tool_use])],
         },
+    )
+
+
+def forbidden_tools(config: ProjectConfig) -> list[str]:
+    # The hook checks the requested path. These rules also hide the files from a Grep or a Glob on a whole folder.
+    hidden = ["**/.env*", "**/.venv/**", *config.ignore, *(f"{path}/**" for path in config.ignore)]
+    return ["Bash", "Write", "Edit", "NotebookEdit", *(f"Read({pattern})" for pattern in hidden)]
+
+
+def read_guard(target: Path, config: ProjectConfig) -> HookMatcher:
+    return HookMatcher(matcher="Read|Grep|Glob", hooks=[make_block_sensitive_reads(target, config.ignore)])
+
+
+def verifier_options(target: Path, config: ProjectConfig | None = None) -> ClaudeAgentOptions:
+    """A second pass that rereads the code of each finding. Same read-only limits as the review."""
+    config = config or ProjectConfig()
+    return ClaudeAgentOptions(
+        system_prompt=VERIFIER_PROMPT,
+        model=config.models.verifier,
+        cwd=target,
+        setting_sources=[],
+        allowed_tools=["Read", "Grep", "Glob"],
+        disallowed_tools=[*forbidden_tools(config), "Agent"],
+        permission_mode="default",
+        can_use_tool=refuse_tests,
+        output_format={"type": "json_schema", "schema": Verdicts.model_json_schema()},
+        # One Read per finding at worst, and a report can hold about 30 of them
+        max_turns=40,
+        max_budget_usd=config.budget_usd,
+        hooks={"PreToolUse": [read_guard(target, config)], "PostToolUse": [HookMatcher(hooks=[log_tool_use])]},
     )
 
 

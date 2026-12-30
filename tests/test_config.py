@@ -37,4 +37,4 @@ def test_wrong_files_are_refused(tmp_path, text):
 
 
 def test_every_agent_has_a_model():
-    assert set(Models.model_fields) == {"lead", *AGENTS}
+    assert set(Models.model_fields) == {"lead", "verifier", *AGENTS}

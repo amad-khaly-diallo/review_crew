@@ -17,9 +17,9 @@ def agent(monkeypatch):
     """Replace the paid review and record how it was called."""
     calls = {"report": Report(summary="ok", findings=[HIGH])}
 
-    async def fake(options, question, changes, interactive):
-        calls.update(options=options, question=question, interactive=interactive)
-        return calls["report"]
+    async def fake(options, question, changes, interactive, verifier=None):
+        calls.update(options=options, question=question, interactive=interactive, verifier=verifier)
+        return calls["report"], 0
 
     monkeypatch.setattr(main, "run_agent", fake)
     return calls
@@ -137,3 +137,13 @@ def test_a_whole_ci_review(client, tmp_path, monkeypatch, capsys):
 def test_a_review_without_a_valid_report_fails(client, tmp_path, changes):
     client.update(changes)
     assert main.run([str(tmp_path), "--ci"]) == 2
+
+
+def test_verifier_only_runs_when_asked(agent, tmp_path):
+    main.run([str(tmp_path), "--ci"])
+    assert agent["verifier"] is None
+    main.run([str(tmp_path), "--ci", "--verify"])
+    assert agent["verifier"] is not None
+    (tmp_path / ".review-crew.toml").write_text("verify = true\n", encoding="utf-8")
+    main.run([str(tmp_path), "--ci"])
+    assert agent["verifier"] is not None

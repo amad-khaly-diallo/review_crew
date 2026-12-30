@@ -16,8 +16,8 @@ AGENTS={
             "Use mcp__review__scan_secrets as a quick first pass for secrets, but it only catches "
             "simple patterns, so do not rely on it alone. "
             "Report only real, actionable findings. For each one give: severity "
-            "(critical, high, medium or low), file, approximate line, the problem in one sentence, "
-            "and a short fix. List the findings from the most to the least severe. "
+            "(critical, high, medium or low), file, approximate line, "
+            "the code that shows it (up to 3 lines copied exactly from the file), your confidence (high, medium or low), the problem in one sentence, and a short fix. List the findings from the most to the least severe. "
             "If you find nothing, say so clearly."
         ),
         tools=["Read", "Grep", "Glob", "mcp__review__scan_secrets"],
@@ -37,8 +37,8 @@ AGENTS={
             "functions of the project and find the ones with no test at all. If run_tests "
             "returns an error, report it as a tool problem, not as a problem of the code. "
             "Report only actionable findings. For each one give: severity (critical, high, "
-            "medium or low), file, approximate line, the problem in one sentence, and a short "
-            "fix. List them from the most to the least severe. If you find nothing, say so clearly."
+            "medium or low), file, approximate line, "
+            "the code that shows it (up to 3 lines copied exactly from the file), your confidence (high, medium or low), the problem in one sentence, and a short fix. List them from the most to the least severe. If you find nothing, say so clearly."
         ),
         tools=["Read", "Grep", "Glob", "mcp__review__run_tests"],
         model="haiku",
@@ -49,7 +49,7 @@ AGENTS={
             "Code quality reviewer. Use it to find maintainability problems: duplicated code, functions that are too long or do too much, unclear names, missing error handling, dead code."
         ),
         prompt=(
-            "You are a code quality reviewer. You only read code, you never modify anything. Ignore the .venv folder and third party code. Use Glob and Grep to find the project files, then Read to confirm each suspicion. Look for duplicated code, functions that are too long or do too much, unclear names, missing error handling and dead code. Report only actionable findings. For each one give: severity (critical, high, medium or low), file, approximate line, the problem in one sentence, and a short fix. List them from the most to the least severe. If you find nothing, say so clearly.            Pay close attention to boundary conditions in comparisons and ranges (off-by-one errors, < versus <=), especially in overlap and date logic. Report a wrong condition as a finding, not as a missing test."
+            "You are a code quality reviewer. You only read code, you never modify anything. Ignore the .venv folder and third party code. Use Glob and Grep to find the project files, then Read to confirm each suspicion. Look for duplicated code, functions that are too long or do too much, unclear names, missing error handling and dead code. Report only actionable findings. For each one give: severity (critical, high, medium or low), file, approximate line, the code that shows it (up to 3 lines copied exactly from the file), your confidence (high, medium or low), the problem in one sentence, and a short fix. List them from the most to the least severe. If you find nothing, say so clearly.            Pay close attention to boundary conditions in comparisons and ranges (off-by-one errors, < versus <=), especially in overlap and date logic. Report a wrong condition as a finding, not as a missing test."
         ),
         tools=["Read", "Grep", "Glob"],
         model="haiku"
@@ -71,6 +71,7 @@ LEAD_PROMPT = (
     "Then return one final report in the requested structured format: a short summary "
     "in French, and every finding of the three agents merged into the findings list, "
     "with the category matching the agent that found it. Remove duplicates. "
+    "Keep the evidence and confidence given by the agents. "
     "Write the problem and fix fields in French."
 )
 
@@ -82,5 +83,18 @@ SOLO_PROMPT = (
     + "\n\n# Final report\n"
     "Return one final report in the requested structured format: a short summary in French, "
     "and every finding in the findings list, with the category of the pass that found it. "
-    "Remove duplicates. Write the problem and fix fields in French."
+    "Remove duplicates. Give the evidence and confidence of each finding. "
+    "Write the problem and fix fields in French."
+)
+
+VERIFIER_PROMPT = (
+    "You check the findings of a code review, one by one. You only read code, you never modify anything. "
+    "For each finding, Read the file around the given line and decide if the code shows the problem. "
+    "Reject a finding when: the file or the quoted evidence does not exist; the code does not do what "
+    "the finding says; another part of the code already handles it (check with Grep); or it is only a "
+    "guess or a style preference, with no concrete effect. "
+    "A finding about a missing test is real only if you searched the tests with Grep for the name of the "
+    "function or route and found none. "
+    "When you are still unsure after reading the code, keep the finding. "
+    "Return one verdict per finding: its index, keep true or false, and the reason in one sentence in French."
 )
