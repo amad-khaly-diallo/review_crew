@@ -1,7 +1,8 @@
+import warnings
 from dataclasses import replace
 from pathlib import Path
 
-from claude_agent_sdk import CanUseTool, ClaudeAgentOptions, HookMatcher
+from claude_agent_sdk import CanUseTool, CanUseToolShadowedWarning, ClaudeAgentOptions, HookMatcher
 
 from review_crew.changes import Changes
 from review_crew.config import ProjectConfig
@@ -12,6 +13,9 @@ from review_crew.sub_agents import AGENTS, LEAD_PROMPT, SOLO_PROMPT, VERIFIER_PR
 from review_crew.tools import make_review_server
 
 GET_DIFF = "mcp__review__get_diff"
+
+# Read, Grep and Glob are allowed on purpose: the PreToolUse hook checks them, can_use_tool only guards run_tests
+warnings.filterwarnings("ignore", category=CanUseToolShadowedWarning)
 
 
 def team_options(
