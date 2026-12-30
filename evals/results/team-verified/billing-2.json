@@ -1,0 +1,350 @@
+{
+  "config": "team-verified",
+  "case": "billing",
+  "run": 2,
+  "status": "success",
+  "cost_usd": 0.019364295000000004,
+  "duration_s": 71,
+  "turns": 5,
+  "report": {
+    "summary": "Revue du projet billing terminée. Les trois sous-agents ont rendu leur rapport. La suite de tests, exécutée via run_tests par test_reviewer, passe : 15 tests réussis, code de sortie 0. La revue fait ressortir plusieurs failles critiques : une injection SQL dans la recherche clients, une clé de signature des webhooks codée en dur, et un hachage de mots de passe en MD5 sans sel. Elle signale aussi une lecture de fichier hors du répertoire d'export (path traversal), une pagination fausse (page 1 saute les premières lignes), et un argument par défaut mutable dans add_line. Plusieurs doublons entre agents ont été fusionnés. Les points les plus urgents sont l'injection SQL et la clé codée en dur.",
+    "findings": [
+      {
+        "severity": "critical",
+        "category": "security",
+        "file": "customers.py",
+        "line": 12,
+        "problem": "Le terme de recherche saisi par l'utilisateur est interpolé directement dans la requête SQL (f-string), ce qui permet d'altérer la requête et de lire ou modifier des données arbitraires.",
+        "fix": "Utiliser un paramètre lié : connection.execute(\"SELECT id, name, email FROM customers WHERE name LIKE ? ORDER BY name\", (f\"%{term}%\",)). Échapper % et _ si une correspondance littérale est voulue.",
+        "evidence": "query = f\"SELECT id, name, email FROM customers WHERE name LIKE '%{term}%' ORDER BY name\"",
+        "confidence": "high"
+      },
+      {
+        "severity": "critical",
+        "category": "security",
+        "file": "webhooks.py",
+        "line": 4,
+        "problem": "La clé HMAC de production des notifications de paiement est committée dans le code source. Quiconque la lit peut forger des webhooks acceptés par is_authentic. scan_secrets ne l'a pas détectée.",
+        "fix": "Charger la clé depuis une variable d'environnement ou un gestionnaire de secrets, faire échouer le démarrage si elle manque, et faire tourner la clé actuelle car elle est déjà exposée.",
+        "evidence": "SIGNING_KEY = \"k7Vq-billing-prod-2025\"",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "accounts.py",
+        "line": 6,
+        "problem": "Les mots de passe sont hachés en MD5 sans sel ni facteur de coût. Les hachés se craquent hors ligne très rapidement, et deux mots de passe identiques donnent le même haché.",
+        "fix": "Utiliser une KDF lente et salée (argon2-cffi, bcrypt ou hashlib.scrypt) avec un sel aléatoire par utilisateur, puis rehacher les mots de passe existants à la prochaine connexion.",
+        "evidence": "return hashlib.md5(password.encode()).hexdigest()",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "exports.py",
+        "line": 13,
+        "problem": "read_export ne nettoie pas le nom de fichier (contrairement à save_export qui utilise Path(filename).name). Un nom comme ../../etc/passwd permet de lire des fichiers hors du répertoire d'export, alors que le nom vient d'un client.",
+        "fix": "Appliquer la même désinfection Path(filename).name, ou résoudre le chemin et vérifier qu'il reste dans export_dir.resolve(). Partager un helper entre save_export et read_export, et vérifier que le client possède bien l'export.",
+        "evidence": "return (export_dir / filename).read_text(encoding=\"utf-8\")",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "security",
+        "file": "invoices.py",
+        "line": 27,
+        "problem": "get_invoice, mark_paid et refund_invoice agissent sur n'importe quelle facture à partir de son id, sans vérifier l'identité ni la propriété de l'appelant. Un appelant exposé peut rembourser ou payer la facture d'un autre client. Le projet n'a pas de routes, donc le risque dépend du câblage.",
+        "fix": "Ajouter un paramètre d'autorisation explicite (client ou rôle appelant) et vérifier la propriété ou la permission avant de lire ou modifier la facture.",
+        "evidence": "def refund_invoice(connection: sqlite3.Connection, invoice_id: int) -> int:",
+        "confidence": "low"
+      },
+      {
+        "severity": "high",
+        "category": "tests",
+        "file": "invoices.py",
+        "line": 38,
+        "problem": "Pagination fausse : offset = page * size fait sauter la première page (page 1 avec size 2 commence à la ligne 3). Le test ne vérifie que le nombre de lignes avec page=1, où le calcul tombe par hasard juste, donc le bug passe inaperçu.",
+        "fix": "Remplacer par offset = (page - 1) * size, et ajouter un test qui crée 5 factures et vérifie que les pages 1 et 2 renvoient des ids disjoints dans l'ordre attendu.",
+        "evidence": "offset = page * size",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "tests",
+        "file": "invoices.py",
+        "line": 8,
+        "problem": "L'argument par défaut lines: list[dict] = [] est partagé entre appels : sans lines explicite, les lignes s'accumulent d'une facture à l'autre, contrairement à la docstring. Tous les tests passent [] explicitement, donc le bug n'est jamais exercé.",
+        "fix": "Utiliser lines: list[dict] | None = None et créer une liste dans la fonction si la valeur est None. Ajouter un test qui appelle add_line deux fois sans lines et vérifie que le second résultat a une longueur de 1.",
+        "evidence": "def add_line(label: str, amount_cents: int, lines: list[dict] = []) -> list[dict]:",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "tests",
+        "file": "invoices.py",
+        "line": 49,
+        "problem": "refund_invoice n'a aucun test : ni la règle qui n'autorise le remboursement que pour une facture payée, ni la valeur retournée (montant remboursé).",
+        "fix": "Ajouter un test de remboursement d'une facture payée (statut 'refunded' et retour égal à total_cents) et un test de remboursement d'une facture ouverte qui lève InvoiceError.",
+        "evidence": "def refund_invoice(connection: sqlite3.Connection, invoice_id: int) -> int:",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "tests",
+        "file": "pricing.py",
+        "line": 25,
+        "problem": "late_fee n'a aucun test : la logique d'arrondi par période de 30 jours et la branche days_late <= 0 ne sont pas vérifiées.",
+        "fix": "Ajouter des tests paramétrés pour days_late = 0, 29, 30, 59 et 60, avec un total de 10000, attendus respectivement 0, 0, 200, 200 et 400.",
+        "evidence": "def late_fee(total_cents: int, days_late: int) -> int:",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "quality",
+        "file": "pricing.py",
+        "line": 12,
+        "problem": "Condition de remise sur volume en > au lieu de >= : la docstring indique 10 unités ou plus, donc une commande de 10 unités ne reçoit pas la remise et le client est surfacturé. Le test paramétré ne couvre pas la quantité 10.",
+        "fix": "Remplacer par quantity >= VOLUME_THRESHOLD et ajouter un cas de test pour la quantité 10.",
+        "evidence": "if quantity > VOLUME_THRESHOLD:",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "pricing.py",
+        "line": 21,
+        "problem": "load_tax_percent intercepte toutes les exceptions et retourne 0 %. Un fichier absent, un JSON mal formé ou un pays inconnu donnent un taux nul sans signal, ce qui peut sous-facturer la TVA sans aucune trace.",
+        "fix": "Ne intercepter que FileNotFoundError, json.JSONDecodeError et KeyError, puis lever une erreur dédiée ou journaliser un avertissement avant de retomber sur 0. Ajouter des tests pour un pays inconnu et un fichier mal formé.",
+        "evidence": "except Exception:\n    return 0",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "invoices.py",
+        "line": 43,
+        "problem": "Dans mark_paid et refund_invoice, le statut est lu dans une requête puis modifié dans une autre, sans vérification dans l'UPDATE. Deux requêtes concurrentes peuvent passer le contrôle et payer ou rembourser deux fois. Le motif est dupliqué dans les deux fonctions.",
+        "fix": "Rendre l'UPDATE conditionnel (UPDATE invoices SET status = 'paid' WHERE id = ? AND status = 'open') et lever InvoiceError si cursor.rowcount == 0. Un helper commun peut gérer les deux transitions.",
+        "evidence": "if get_invoice(connection, invoice_id)[\"status\"] != \"open\":\n    connection.execute(\"UPDATE invoices SET status = 'paid' WHERE id = ?\", (invoice_id,))",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "customers.py",
+        "line": 6,
+        "problem": "Les erreurs brutes sqlite3.IntegrityError (email en double, customer_id inconnu) remontent dans l'API publique, alors que les autres erreurs utilisent InvoiceError. Le traitement des erreurs est incohérent et les appelants doivent connaître sqlite3.",
+        "fix": "Intercepter sqlite3.IntegrityError dans ces fonctions et lever une erreur métier (DuplicateCustomerError, InvoiceError(\"Unknown customer\")).",
+        "evidence": "cursor = connection.execute(\"INSERT INTO customers (name, email) VALUES (?, ?)\", (name, email))",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "database.py",
+        "line": 19,
+        "problem": "Si le PRAGMA ou executescript(SCHEMA) échoue dans connect(), la connexion ouverte n'est jamais fermée.",
+        "fix": "Encadrer la configuration dans un try/except BaseException qui ferme la connexion puis relève l'exception.",
+        "evidence": "connection = sqlite3.connect(path)\nconnection.row_factory = sqlite3.Row\nconnection.execute(\"PRAGMA foreign_keys = ON\")",
+        "confidence": "low"
+      }
+    ]
+  },
+  "unverified_report": {
+    "summary": "Revue du projet billing terminée. Les trois sous-agents ont rendu leur rapport. La suite de tests, exécutée via run_tests par test_reviewer, passe : 15 tests réussis, code de sortie 0. La revue fait ressortir plusieurs failles critiques : une injection SQL dans la recherche clients, une clé de signature des webhooks codée en dur, et un hachage de mots de passe en MD5 sans sel. Elle signale aussi une lecture de fichier hors du répertoire d'export (path traversal), une pagination fausse (page 1 saute les premières lignes), et un argument par défaut mutable dans add_line. Plusieurs doublons entre agents ont été fusionnés. Les points les plus urgents sont l'injection SQL et la clé codée en dur.",
+    "findings": [
+      {
+        "severity": "critical",
+        "category": "security",
+        "file": "customers.py",
+        "line": 12,
+        "problem": "Le terme de recherche saisi par l'utilisateur est interpolé directement dans la requête SQL (f-string), ce qui permet d'altérer la requête et de lire ou modifier des données arbitraires.",
+        "fix": "Utiliser un paramètre lié : connection.execute(\"SELECT id, name, email FROM customers WHERE name LIKE ? ORDER BY name\", (f\"%{term}%\",)). Échapper % et _ si une correspondance littérale est voulue.",
+        "evidence": "query = f\"SELECT id, name, email FROM customers WHERE name LIKE '%{term}%' ORDER BY name\"",
+        "confidence": "high"
+      },
+      {
+        "severity": "critical",
+        "category": "security",
+        "file": "webhooks.py",
+        "line": 4,
+        "problem": "La clé HMAC de production des notifications de paiement est committée dans le code source. Quiconque la lit peut forger des webhooks acceptés par is_authentic. scan_secrets ne l'a pas détectée.",
+        "fix": "Charger la clé depuis une variable d'environnement ou un gestionnaire de secrets, faire échouer le démarrage si elle manque, et faire tourner la clé actuelle car elle est déjà exposée.",
+        "evidence": "SIGNING_KEY = \"k7Vq-billing-prod-2025\"",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "accounts.py",
+        "line": 6,
+        "problem": "Les mots de passe sont hachés en MD5 sans sel ni facteur de coût. Les hachés se craquent hors ligne très rapidement, et deux mots de passe identiques donnent le même haché.",
+        "fix": "Utiliser une KDF lente et salée (argon2-cffi, bcrypt ou hashlib.scrypt) avec un sel aléatoire par utilisateur, puis rehacher les mots de passe existants à la prochaine connexion.",
+        "evidence": "return hashlib.md5(password.encode()).hexdigest()",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "exports.py",
+        "line": 13,
+        "problem": "read_export ne nettoie pas le nom de fichier (contrairement à save_export qui utilise Path(filename).name). Un nom comme ../../etc/passwd permet de lire des fichiers hors du répertoire d'export, alors que le nom vient d'un client.",
+        "fix": "Appliquer la même désinfection Path(filename).name, ou résoudre le chemin et vérifier qu'il reste dans export_dir.resolve(). Partager un helper entre save_export et read_export, et vérifier que le client possède bien l'export.",
+        "evidence": "return (export_dir / filename).read_text(encoding=\"utf-8\")",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "security",
+        "file": "invoices.py",
+        "line": 27,
+        "problem": "get_invoice, mark_paid et refund_invoice agissent sur n'importe quelle facture à partir de son id, sans vérifier l'identité ni la propriété de l'appelant. Un appelant exposé peut rembourser ou payer la facture d'un autre client. Le projet n'a pas de routes, donc le risque dépend du câblage.",
+        "fix": "Ajouter un paramètre d'autorisation explicite (client ou rôle appelant) et vérifier la propriété ou la permission avant de lire ou modifier la facture.",
+        "evidence": "def refund_invoice(connection: sqlite3.Connection, invoice_id: int) -> int:",
+        "confidence": "low"
+      },
+      {
+        "severity": "high",
+        "category": "tests",
+        "file": "invoices.py",
+        "line": 38,
+        "problem": "Pagination fausse : offset = page * size fait sauter la première page (page 1 avec size 2 commence à la ligne 3). Le test ne vérifie que le nombre de lignes avec page=1, où le calcul tombe par hasard juste, donc le bug passe inaperçu.",
+        "fix": "Remplacer par offset = (page - 1) * size, et ajouter un test qui crée 5 factures et vérifie que les pages 1 et 2 renvoient des ids disjoints dans l'ordre attendu.",
+        "evidence": "offset = page * size",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "tests",
+        "file": "invoices.py",
+        "line": 8,
+        "problem": "L'argument par défaut lines: list[dict] = [] est partagé entre appels : sans lines explicite, les lignes s'accumulent d'une facture à l'autre, contrairement à la docstring. Tous les tests passent [] explicitement, donc le bug n'est jamais exercé.",
+        "fix": "Utiliser lines: list[dict] | None = None et créer une liste dans la fonction si la valeur est None. Ajouter un test qui appelle add_line deux fois sans lines et vérifie que le second résultat a une longueur de 1.",
+        "evidence": "def add_line(label: str, amount_cents: int, lines: list[dict] = []) -> list[dict]:",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "tests",
+        "file": "invoices.py",
+        "line": 49,
+        "problem": "refund_invoice n'a aucun test : ni la règle qui n'autorise le remboursement que pour une facture payée, ni la valeur retournée (montant remboursé).",
+        "fix": "Ajouter un test de remboursement d'une facture payée (statut 'refunded' et retour égal à total_cents) et un test de remboursement d'une facture ouverte qui lève InvoiceError.",
+        "evidence": "def refund_invoice(connection: sqlite3.Connection, invoice_id: int) -> int:",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "tests",
+        "file": "pricing.py",
+        "line": 25,
+        "problem": "late_fee n'a aucun test : la logique d'arrondi par période de 30 jours et la branche days_late <= 0 ne sont pas vérifiées.",
+        "fix": "Ajouter des tests paramétrés pour days_late = 0, 29, 30, 59 et 60, avec un total de 10000, attendus respectivement 0, 0, 200, 200 et 400.",
+        "evidence": "def late_fee(total_cents: int, days_late: int) -> int:",
+        "confidence": "high"
+      },
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "customers.py",
+        "line": 4,
+        "problem": "add_customer n'est testé qu'indirectement via la fixture : la valeur de retour et le comportement sur email en double ou validation ne sont pas vérifiés directement.",
+        "fix": "Ajouter un test direct qui vérifie l'id retourné et la ligne stockée.",
+        "evidence": "def add_customer(connection: sqlite3.Connection, name: str, email: str) -> int:",
+        "confidence": "medium"
+      },
+      {
+        "severity": "high",
+        "category": "quality",
+        "file": "pricing.py",
+        "line": 12,
+        "problem": "Condition de remise sur volume en > au lieu de >= : la docstring indique 10 unités ou plus, donc une commande de 10 unités ne reçoit pas la remise et le client est surfacturé. Le test paramétré ne couvre pas la quantité 10.",
+        "fix": "Remplacer par quantity >= VOLUME_THRESHOLD et ajouter un cas de test pour la quantité 10.",
+        "evidence": "if quantity > VOLUME_THRESHOLD:",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "pricing.py",
+        "line": 21,
+        "problem": "load_tax_percent intercepte toutes les exceptions et retourne 0 %. Un fichier absent, un JSON mal formé ou un pays inconnu donnent un taux nul sans signal, ce qui peut sous-facturer la TVA sans aucune trace.",
+        "fix": "Ne intercepter que FileNotFoundError, json.JSONDecodeError et KeyError, puis lever une erreur dédiée ou journaliser un avertissement avant de retomber sur 0. Ajouter des tests pour un pays inconnu et un fichier mal formé.",
+        "evidence": "except Exception:\n    return 0",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "invoices.py",
+        "line": 43,
+        "problem": "Dans mark_paid et refund_invoice, le statut est lu dans une requête puis modifié dans une autre, sans vérification dans l'UPDATE. Deux requêtes concurrentes peuvent passer le contrôle et payer ou rembourser deux fois. Le motif est dupliqué dans les deux fonctions.",
+        "fix": "Rendre l'UPDATE conditionnel (UPDATE invoices SET status = 'paid' WHERE id = ? AND status = 'open') et lever InvoiceError si cursor.rowcount == 0. Un helper commun peut gérer les deux transitions.",
+        "evidence": "if get_invoice(connection, invoice_id)[\"status\"] != \"open\":\n    connection.execute(\"UPDATE invoices SET status = 'paid' WHERE id = ?\", (invoice_id,))",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "customers.py",
+        "line": 6,
+        "problem": "Les erreurs brutes sqlite3.IntegrityError (email en double, customer_id inconnu) remontent dans l'API publique, alors que les autres erreurs utilisent InvoiceError. Le traitement des erreurs est incohérent et les appelants doivent connaître sqlite3.",
+        "fix": "Intercepter sqlite3.IntegrityError dans ces fonctions et lever une erreur métier (DuplicateCustomerError, InvoiceError(\"Unknown customer\")).",
+        "evidence": "cursor = connection.execute(\"INSERT INTO customers (name, email) VALUES (?, ?)\", (name, email))",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "invoices.py",
+        "line": 20,
+        "problem": "Le motif d'écriture dans une transaction (with connection:) est répété à quatre endroits, ce qui ajoute du bruit et facilite l'oubli de la transaction.",
+        "fix": "Ajouter un helper execute_write(connection, sql, params) dans database.py et l'utiliser partout.",
+        "evidence": "with connection:\n    cursor = connection.execute(\n        \"INSERT INTO invoices (customer_id, total_cents) VALUES (?, ?)\", (customer_id, total)",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "database.py",
+        "line": 19,
+        "problem": "Si le PRAGMA ou executescript(SCHEMA) échoue dans connect(), la connexion ouverte n'est jamais fermée.",
+        "fix": "Encadrer la configuration dans un try/except BaseException qui ferme la connexion puis relève l'exception.",
+        "evidence": "connection = sqlite3.connect(path)\nconnection.row_factory = sqlite3.Row\nconnection.execute(\"PRAGMA foreign_keys = ON\")",
+        "confidence": "low"
+      }
+    ]
+  },
+  "rejected": [
+    {
+      "finding": {
+        "severity": "low",
+        "category": "tests",
+        "file": "customers.py",
+        "line": 4,
+        "problem": "add_customer n'est testé qu'indirectement via la fixture : la valeur de retour et le comportement sur email en double ou validation ne sont pas vérifiés directement.",
+        "fix": "Ajouter un test direct qui vérifie l'id retourné et la ligne stockée.",
+        "evidence": "def add_customer(connection: sqlite3.Connection, name: str, email: str) -> int:",
+        "confidence": "medium"
+      },
+      "reason": "add_customer est appelé directement dans tests/test_billing.py (lignes 13 et 17), le finding de test manquant ne tient donc pas malgré la recherche par nom."
+    },
+    {
+      "finding": {
+        "severity": "low",
+        "category": "quality",
+        "file": "invoices.py",
+        "line": 20,
+        "problem": "Le motif d'écriture dans une transaction (with connection:) est répété à quatre endroits, ce qui ajoute du bruit et facilite l'oubli de la transaction.",
+        "fix": "Ajouter un helper execute_write(connection, sql, params) dans database.py et l'utiliser partout.",
+        "evidence": "with connection:\n    cursor = connection.execute(\n        \"INSERT INTO invoices (customer_id, total_cents) VALUES (?, ?)\", (customer_id, total)",
+        "confidence": "medium"
+      },
+      "reason": "La répétition du bloc with connection: relève d'une préférence de style sans effet concret sur le comportement."
+    }
+  ],
+  "verifier_cost_usd": 0.004561145000000001,
+  "unverified_cost_usd": 0.014803150000000001,
+  "unverified_duration_s": 54
+}

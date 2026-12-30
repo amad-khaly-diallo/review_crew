@@ -31,7 +31,11 @@ Deux outils maison sont exposés par un serveur MCP en processus, nommé `review
 - `scan_secrets` parcourt les fichiers `.py` du projet (hors `.venv`) avec une expression régulière et liste les affectations suspectes de `password`, `secret`, `api_key` ou `token` à une chaîne littérale.
 - `run_tests` lance `pytest` avec le Python du `.venv` du projet relu et renvoie le code de sortie et les 40 dernières lignes de la sortie.
 
-Le rapport suit le modèle Pydantic `Report` de `report.py` : un `summary` et une liste de `Finding` avec `severity` (`critical`, `high`, `medium`, `low`), `category` (`security`, `tests`, `quality`), `file`, `line`, `problem` et `fix`.
+Le rapport suit le modèle Pydantic `Report` de `report.py` : un `summary` et une liste de `Finding` avec `severity` (`critical`, `high`, `medium`, `low`), `category` (`security`, `tests`, `quality`), `file`, `line`, `problem`, `fix`, `evidence` (les lignes de code qui montrent le problème, copiées telles quelles) et `confidence` (`high`, `medium`, `low`).
+
+### Le vérificateur
+
+Après l'équipe, un agent vérificateur (`VERIFIER_PROMPT`, `verify.py`) relit le code de chaque finding, en lecture seule. Il rejette ceux dont la preuve n'existe pas, que le code contredit, ou qui ne sont qu'une préférence de style. C'est le code Python qui retire les findings rejetés, pas le lead. En cas de doute, le vérificateur garde le finding. S'il ne rend pas de réponse utilisable, le rapport est gardé tel quel. Il a son propre budget, égal à `budget_usd` : une relecture complète peut donc coûter jusqu'au double de ce plafond. `--no-verify` ou `verify = false` le désactive.
 
 ## La boucle
 
@@ -120,6 +124,7 @@ Avec `--diff`, les agents ne relisent que les changements faits depuis `main`, y
 | `--fail-on high` | avec `--ci`, gravité à partir de laquelle le code de sortie est 1 (`high` par défaut) |
 | `--allow-tests` | lance les tests sans demander. Sans elle, `--ci` ne les lance pas |
 | `--markdown fichier.md` | écrit aussi le rapport sous forme de commentaire GitHub |
+| `--no-verify` | saute le vérificateur |
 
 Le code de sortie est 2 quand il n'y a pas de rapport ou quand une option, un fichier ou une branche est invalide.
 
@@ -131,9 +136,11 @@ Un fichier `.review-crew.toml` à la racine du projet relu peut changer ces rég
 budget_usd = 0.60
 test_timeout_s = 30
 ignore = ["migrations"]        # jamais lu par les agents
+verify = true                  # vérificateur après l'équipe
+
 
 [models]
-quality_reviewer = "sonnet"    # aussi : lead, security_reviewer, test_reviewer
+quality_reviewer = "sonnet"    # aussi : lead, security_reviewer, test_reviewer, verifier
 
 [test_env]
 DATABASE_URL = "sqlite:///./test.db"
@@ -219,7 +226,7 @@ uv run python evals/run.py --yes        # lance les relectures, payant
 uv run python evals/run.py --summary    # affiche le tableau des résultats, gratuit
 ```
 
-Trois configurations se comparent avec `--configs` : `team` (l'équipe actuelle), `solo` (un seul agent, avec les mêmes consignes et le même budget) et `team-sonnet-quality` (`sonnet` pour le `quality_reviewer`). Une relecture déjà enregistrée dans `evals/results/` n'est pas relancée. Il faut donc vider ce dossier après un changement de prompt.
+Quatre configurations se comparent avec `--configs` : `team` (l'équipe actuelle), `solo` (un seul agent, avec les mêmes consignes et le même budget), `team-sonnet-quality` (`sonnet` pour le `quality_reviewer`) et `team-verified` (l'équipe suivie du vérificateur). Pour `team-verified`, le rapport d'avant le vérificateur est gardé et affiché comme `team-verified (avant)` : les deux lignes comparent les mêmes relectures. Une relecture déjà enregistrée dans `evals/results/` n'est pas relancée. Il faut donc vider ce dossier après un changement de prompt.
 
 Un finding hors liste n'est pas forcément faux : il peut signaler un vrai défaut non planté. Le chiffre le plus proche d'un taux de fausses alertes est celui d'`inventory`.
 
@@ -238,6 +245,24 @@ Ces chiffres sont provisoires :
 - La règle de score a été corrigée après lecture de ces rapports. La première version donnait 7/10 à `billing`, car trois bugs bien décrits étaient rangés dans une autre catégorie. Ils comptent maintenant comme trouvés, mais « mal classés ».
 - Le bruit est élevé : sur `inventory`, un des 10 findings signale un vrai défaut que je n'avais pas vu (une quantité de 2,5 est acceptée), les autres sont mineurs.
 - Le coût est celui annoncé par le SDK.
+
+### Effet du vérificateur
+
+Trois relectures par projet, chacune mesurée avant et après le vérificateur. Les prompts des agents demandaient déjà `evidence` et `confidence`. Le prompt du vérificateur n'a pas été modifié après les premiers résultats, et `billing` a été lancé en dernier.
+
+| Projet | Bugs trouvés avant → après | Findings hors liste avant → après | Coût moyen avant → après | Durée moyenne avant → après |
+|---|---|---|---|---|
+| `billing` (contrôle) | 9,0/10 → 9,0/10 | 7,0 → 5,3 | 0,01 $ → 0,02 $ | 44 s → 62 s |
+| `reservation` (réglage) | 7,7/8 → 7,7/8 | 17,3 → 15,0 | 0,02 $ → 0,03 $ | 66 s → 97 s |
+| `inventory` (sans bug planté) | - | 8,3 → 4,0 | 0,01 $ → 0,01 $ | 32 s → 47 s |
+
+- Aucun bug planté n'a été perdu : le vérificateur n'a rejeté aucun finding qui comptait.
+- J'ai relu les 27 findings rejetés. Tous étaient du bruit : des préférences de style (longueur de ligne, nommage, petite duplication), des tests manquants qui existaient, et des affirmations fausses, par exemple « ce message est construit à trois endroits » alors qu'il n'apparaît qu'à deux. Deux ou trois rejets se discutent, comme un cas limite non testé de `low_stock`.
+- Le vrai défaut d'`inventory` (une quantité de 2,5 acceptée) a été gardé à chaque fois.
+- Le vérificateur n'est pas constant : un même finding peut être gardé dans une relecture et rejeté dans une autre.
+- Il retire surtout du bruit de faible gravité. Il ne trie pas les findings plausibles mais discutables, qui restent nombreux sur `reservation`.
+- Les bugs manqués (`sql-injection` 1 fois sur 3, `hardcoded-signing-key` 2 fois sur 3, `shared-default-list` 1 fois sur 3) l'étaient déjà par l'équipe, avant le vérificateur. Les anciens chiffres de `team`, mesurés sur une seule relecture avec les anciens prompts, ne permettent pas de dire si demander une preuve a changé le rappel.
+- Coût du vérificateur : moins d'un centime par relecture.
 
 ## Limites connues
 

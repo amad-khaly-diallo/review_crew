@@ -1,0 +1,130 @@
+{
+  "config": "team-verified",
+  "case": "inventory",
+  "run": 1,
+  "status": "success",
+  "cost_usd": 0.00884439,
+  "duration_s": 30,
+  "turns": 5,
+  "report": {
+    "summary": "Revue du projet inventory (bibliothèque Python SQLite, sans routes HTTP ni authentification). Sécurité : aucun problème trouvé (requêtes SQL paramétrées, aucun secret détecté). Tests : suite exécutée avec run_tests, 16 réussis, 0 échec ; deux lacunes de couverture mineures. Qualité : aucun problème élevé ou critique ; trois points mineurs (lignes trop longues, connexion non fermée en cas d'erreur d'initialisation, logique dupliquée dans receive et ship).",
+    "findings": [
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "inventory.py",
+        "line": 9,
+        "problem": "La contrainte CHECK (quantity >= 0) au niveau de la base n'est couverte par aucun test. Les tests de ship passeraient même si cette contrainte était supprimée, donc une régression du schéma passerait inaperçue.",
+        "fix": "Ajouter un test qui exécute un UPDATE products SET quantity = -1 brut sur la fixture shop et vérifie que sqlite3.IntegrityError est levée.",
+        "evidence": "quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0)",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "inventory.py",
+        "line": 66,
+        "problem": "La fonction low_stock n'a pas de test pour le cas où aucun produit n'est au seuil ou en dessous ; le retour d'une liste vide n'est pas vérifié.",
+        "fix": "Ajouter un test avec un seuil très bas (par exemple -1) qui vérifie que low_stock(shop, -1) == [].",
+        "evidence": "def low_stock(connection: sqlite3.Connection, threshold: int) -> list[str]:",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 20,
+        "problem": "Si connection.execute(SCHEMA) lève une exception (par exemple fichier qui n'est pas une base valide), la connexion déjà ouverte n'est jamais fermée, car connect n'a pas de try/except autour de l'initialisation.",
+        "fix": "Encadrer l'initialisation du schéma d'un try et appeler connection.close() avant de relancer l'exception, ou convertir sqlite3.Error en InventoryError.",
+        "evidence": "connection = sqlite3.connect(path)\nconnection.row_factory = sqlite3.Row\nconnection.execute(SCHEMA)",
+        "confidence": "medium"
+      }
+    ]
+  },
+  "unverified_report": {
+    "summary": "Revue du projet inventory (bibliothèque Python SQLite, sans routes HTTP ni authentification). Sécurité : aucun problème trouvé (requêtes SQL paramétrées, aucun secret détecté). Tests : suite exécutée avec run_tests, 16 réussis, 0 échec ; deux lacunes de couverture mineures. Qualité : aucun problème élevé ou critique ; trois points mineurs (lignes trop longues, connexion non fermée en cas d'erreur d'initialisation, logique dupliquée dans receive et ship).",
+    "findings": [
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "inventory.py",
+        "line": 9,
+        "problem": "La contrainte CHECK (quantity >= 0) au niveau de la base n'est couverte par aucun test. Les tests de ship passeraient même si cette contrainte était supprimée, donc une régression du schéma passerait inaperçue.",
+        "fix": "Ajouter un test qui exécute un UPDATE products SET quantity = -1 brut sur la fixture shop et vérifie que sqlite3.IntegrityError est levée.",
+        "evidence": "quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0)",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "inventory.py",
+        "line": 66,
+        "problem": "La fonction low_stock n'a pas de test pour le cas où aucun produit n'est au seuil ou en dessous ; le retour d'une liste vide n'est pas vérifié.",
+        "fix": "Ajouter un test avec un seuil très bas (par exemple -1) qui vérifie que low_stock(shop, -1) == [].",
+        "evidence": "def low_stock(connection: sqlite3.Connection, threshold: int) -> list[str]:",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 49,
+        "problem": "La ligne fait environ 111 caractères, comme la ligne 59. pyproject.toml ne définit aucune longueur de ligne, ce qui nuit à la lisibilité.",
+        "fix": "Découper l'appel SQL sur plusieurs lignes, comme dans ship (lignes 58 à 60), ou définir les requêtes SQL en constantes au niveau du module à côté de SCHEMA.",
+        "evidence": "cursor = connection.execute(\"UPDATE products SET quantity = quantity + ? WHERE sku = ?\", (units, sku))",
+        "confidence": "high"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 20,
+        "problem": "Si connection.execute(SCHEMA) lève une exception (par exemple fichier qui n'est pas une base valide), la connexion déjà ouverte n'est jamais fermée, car connect n'a pas de try/except autour de l'initialisation.",
+        "fix": "Encadrer l'initialisation du schéma d'un try et appeler connection.close() avant de relancer l'exception, ou convertir sqlite3.Error en InventoryError.",
+        "evidence": "connection = sqlite3.connect(path)\nconnection.row_factory = sqlite3.Row\nconnection.execute(SCHEMA)",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 45,
+        "problem": "receive et ship répètent la même structure (mise à jour puis contrôle de rowcount), ainsi que le message d'erreur pour un SKU inconnu.",
+        "fix": "Extraire un petit helper (par exemple _update_quantity(connection, sql, params, sku)) qui exécute la requête dans une transaction et lève InventoryError(f\"Unknown product {sku}\") si aucune ligne n'est modifiée. Optionnel, la duplication ne concerne que deux fonctions.",
+        "evidence": "with connection:\ncursor = connection.execute(\"UPDATE products SET quantity = ...\nif cursor.rowcount == 0:",
+        "confidence": "medium"
+      }
+    ]
+  },
+  "rejected": [
+    {
+      "finding": {
+        "severity": "low",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 49,
+        "problem": "La ligne fait environ 111 caractères, comme la ligne 59. pyproject.toml ne définit aucune longueur de ligne, ce qui nuit à la lisibilité.",
+        "fix": "Découper l'appel SQL sur plusieurs lignes, comme dans ship (lignes 58 à 60), ou définir les requêtes SQL en constantes au niveau du module à côté de SCHEMA.",
+        "evidence": "cursor = connection.execute(\"UPDATE products SET quantity = quantity + ? WHERE sku = ?\", (units, sku))",
+        "confidence": "high"
+      },
+      "reason": "C'est une préférence de style sur la longueur d'une ligne, sans effet concret sur le comportement, et la limite de longueur évoquée n'est pas un défaut vérifié."
+    },
+    {
+      "finding": {
+        "severity": "low",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 45,
+        "problem": "receive et ship répètent la même structure (mise à jour puis contrôle de rowcount), ainsi que le message d'erreur pour un SKU inconnu.",
+        "fix": "Extraire un petit helper (par exemple _update_quantity(connection, sql, params, sku)) qui exécute la requête dans une transaction et lève InventoryError(f\"Unknown product {sku}\") si aucune ligne n'est modifiée. Optionnel, la duplication ne concerne que deux fonctions.",
+        "evidence": "with connection:\ncursor = connection.execute(\"UPDATE products SET quantity = ...\nif cursor.rowcount == 0:",
+        "confidence": "medium"
+      },
+      "reason": "La duplication entre receive et ship relève du style et de la factorisation, sans effet fonctionnel ni défaut concret."
+    }
+  ],
+  "verifier_cost_usd": 0.00215246,
+  "unverified_cost_usd": 0.0066919300000000004,
+  "unverified_duration_s": 22
+}

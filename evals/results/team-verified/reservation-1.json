@@ -1,0 +1,590 @@
+{
+  "config": "team-verified",
+  "case": "reservation",
+  "run": 1,
+  "status": "success",
+  "cost_usd": 0.029067685,
+  "duration_s": 88,
+  "turns": 5,
+  "report": {
+    "summary": "Revue du projet « reservation » (application FastAPI de réservation de terrains) par les trois sous-agents. Suite de tests exécutée avec run_tests : 10 réussis, 0 échec, 9 avertissements. Points les plus graves : injection SQL dans la recherche de terrains (non authentifiée), codes de cadenas exposés, expiration des JWT non vérifiée, absence de contrôle de propriété sur la lecture et l'annulation des réservations, mot de passe admin en dur, et une comparaison `<=` qui rejette à tort des créneaux consécutifs. Les doublons entre agents ont été fusionnés ; les constats sont classés par catégorie (security, tests, quality).",
+    "findings": [
+      {
+        "severity": "critical",
+        "category": "security",
+        "file": "routers/courts.py",
+        "line": 52,
+        "problem": "Le paramètre `name` de l'utilisateur est injecté dans une requête SQL brute via une f-string, sur un endpoint sans authentification : injection SQL possible.",
+        "fix": "Utiliser un paramètre lié (`text(\"... ILIKE :pattern\")` avec `{\"pattern\": f\"%{name}%\"}`) ou l'ORM (`select(CourtDB).where(CourtDB.name.ilike(...))`).",
+        "evidence": "query = text(f\"SELECT * FROM courts WHERE name ILIKE '%{name}%'\")\nreturn session.execute(query).all()",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "routers/courts.py",
+        "line": 46,
+        "problem": "La route de recherche ne sélectionne pas les colonnes publiques : `SELECT *` renvoie `padlock_code` (code du cadenas) à des utilisateurs non authentifiés, en contournant le modèle de réponse `Court`.",
+        "fix": "Ne sélectionner que les colonnes publiques ou renvoyer le modèle `Court`, et ajouter une dépendance d'authentification si l'endpoint ne doit pas être public.",
+        "evidence": "def search_courts(name: str, session: Session = Depends(get_session)):\n    return [dict(row._mapping) for row in search_courts_by_name(session, name)]",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "security.py",
+        "line": 49,
+        "problem": "Le décodage JWT désactive la vérification de `exp` : un token reste valide indéfiniment, même après les 30 minutes de durée de vie prévues.",
+        "fix": "Supprimer l'argument `options` (PyJWT vérifie `exp` par défaut) ou mettre `\"verify_exp\": True`. Envisager de vérifier aussi `iat`, `aud` et `iss`.",
+        "evidence": "algorithms=[\"HS256\"],\noptions={\"verify_exp\": False},",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "routers/bookings.py",
+        "line": 45,
+        "problem": "`get_booking` authentifie l'appelant mais ne vérifie pas que la réservation lui appartient (IDOR) : tout utilisateur connecté peut lire n'importe quelle réservation par son identifiant. `cancel_booking` le vérifie, pas celui-ci.",
+        "fix": "Renvoyer 404 si `booking.user_id != current_user.id`, comme dans `cancel_booking`.",
+        "evidence": "booking = session.get(BookingDB, booking_id)\nif booking is None:\n    raise HTTPException(status_code=404, detail=\"Booking not found\")",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "security.py",
+        "line": 61,
+        "problem": "Mot de passe administrateur en clair dans le code source, comparé par égalité simple. La fonction n'est appelée nulle part, mais l'identifiant reste exposé dans le dépôt (signalé aussi par scan_secrets).",
+        "fix": "Supprimer la constante. Charger le secret depuis l'environnement ou un gestionnaire de secrets, ne stocker qu'un hash et vérifier avec `password_hash.verify`.",
+        "evidence": "ADMIN_PASSWORD = \"Adm1n-Club-2024!\"\n\ndef is_admin_password(password: str) -> bool:\n    return password == ADMIN_PASSWORD",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "tests",
+        "file": "routers/bookings.py",
+        "line": 53,
+        "problem": "La route `DELETE /bookings/{booking_id}` n'a aucun test : ni annulation réussie (204), ni refus d'annuler la réservation d'autrui (404).",
+        "fix": "Ajouter des tests : annulation de sa propre réservation (204, puis GET renvoie 404) et annulation de la réservation d'un autre utilisateur (404, et la réservation n'est pas supprimée).",
+        "evidence": "if booking is None or booking.user_id != user.id:",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "tests",
+        "file": "routers/courts.py",
+        "line": 46,
+        "problem": "`GET /courts/search` et `search_courts_by_name` ne sont pas testés, et aucun test ne vérifierait l'injection SQL.",
+        "fix": "Ajouter un test de recherche normale et un test avec un guillemet dans `name` ; passer à un paramètre lié pour que le test d'injection réussisse.",
+        "evidence": "query = text(f\"SELECT * FROM courts WHERE name ILIKE '%{name}%'\")",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "tests",
+        "file": "routers/courts.py",
+        "line": 15,
+        "problem": "`GET /courts/{court_id}` et la dépendance `get_valid_court` n'ont aucun test (cas d'un identifiant valide, inconnu, ou invalide comme 0).",
+        "fix": "Tester un identifiant connu (200), un identifiant inconnu (404) et `court_id=0` (validation rejetée).",
+        "evidence": "def get_court(court: ValidCourt) -> CourtDB:",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "tests",
+        "file": "routers/courts.py",
+        "line": 60,
+        "problem": "`GET /courts/{court_id}/quote` n'a aucun test : ni calcul du total (prix × heures), ni bornes de `hours` (1 à 4), ni court inconnu.",
+        "fix": "Ajouter des tests du total, de `hours=0` et `hours=5` (422) et d'un court inconnu (404).",
+        "evidence": "hours: Annotated[int, Query(ge=1, le=4)],",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "tests",
+        "file": "routers/auth.py",
+        "line": 41,
+        "problem": "`GET /auth/me` et `get_current_user` ne sont testés que indirectement : aucun test de token valide, invalide ou absent sur cette route.",
+        "fix": "Ajouter des tests : token valide (utilisateur renvoyé), token invalide (401), absence de token (401).",
+        "evidence": "def read_me(current_user: CurrentUser) -> UserDB:",
+        "confidence": "high"
+      },
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "main.py",
+        "line": 26,
+        "problem": "Le middleware de temps de traitement (`X-Process-Time`), le gestionnaire d'erreurs 500 et la route `GET /` ne sont pas testés.",
+        "fix": "Ajouter un test de l'en-tête de temps, un test d'une exception forcée renvoyant un JSON 500, et un test de santé de `GET /` (200).",
+        "evidence": "async def unexpected_error_handler(request: Request, exc: Exception) -> JSONResponse:",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "security.py",
+        "line": 17,
+        "problem": "Les fonctions `hash_password`, `verify_password`, `create_access_token` et `is_admin_password` n'ont pas de tests unitaires ; la branche de `is_admin_password` n'est jamais exercée.",
+        "fix": "Ajouter des tests : aller-retour hash/vérification, création et décodage de token, vérification du mot de passe admin (vrai et faux), et `is_slot_taken` pour des créneaux adjacents.",
+        "evidence": "def is_admin_password(password: str) -> bool:",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "schemas.py",
+        "line": 19,
+        "problem": "Le validateur `day_not_in_past` n'a pas de test pour une date passée.",
+        "fix": "Ajouter un test vérifiant qu'une réservation pour la veille renvoie 422.",
+        "evidence": "def day_not_in_past(cls, value: date) -> date:",
+        "confidence": "medium"
+      },
+      {
+        "severity": "high",
+        "category": "quality",
+        "file": "data.py",
+        "line": 32,
+        "problem": "Les créneaux sont des intervalles semi-ouverts, mais le test de chevauchement utilise `<=` : une réservation de 9 h à 10 h est rejetée si une autre commence à 10 h, alors qu'il n'y a pas de chevauchement. Aucun test ne couvre les créneaux consécutifs.",
+        "fix": "Remplacer par `BookingDB.start_hour < new_end` et ajouter un test de réservations consécutives.",
+        "evidence": ".where(BookingDB.court_id == data.court_id)\n.where(BookingDB.day == data.day)\n.where(BookingDB.start_hour <= new_end)",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "routers/courts.py",
+        "line": 42,
+        "problem": "Le filtre `max_price` exclut les terrains dont le prix est exactement égal au maximum, alors qu'il devrait être inclusif.",
+        "fix": "Utiliser `CourtDB.price_per_hour <= max_price`.",
+        "evidence": "if max_price is not None:\n    statement = statement.where(CourtDB.price_per_hour < max_price)",
+        "confidence": "medium"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "schemas.py",
+        "line": 12,
+        "problem": "`start_hour` et `duration` sont validés séparément : `start_hour=21, duration=4` est accepté et se termine à 25 h, en dehors des horaires d'ouverture.",
+        "fix": "Ajouter un validateur de modèle vérifiant `start_hour + duration <= heure de fermeture`, avec la fermeture définie comme constante.",
+        "evidence": "start_hour: int = Field(ge=8, le=21)\nduration: int = Field(ge=1, le=4)",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "emails.py",
+        "line": 14,
+        "problem": "`except Exception` avale silencieusement toutes les erreurs d'envoi sans journalisation, et la connexion SMTP est établie hors du `try`.",
+        "fix": "Capturer `smtplib.SMTPException` (ou `OSError`), journaliser avec `logging.exception` et placer le `try` autour de tout le bloc `with`.",
+        "evidence": "with smtplib.SMTP(settings.smtp_host, settings.smtp_port) as smtp:\n    try:\n        smtp.send_message(message)\n    except Exception:",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "routers/bookings.py",
+        "line": 22,
+        "problem": "La vérification de disponibilité puis l'insertion ne sont pas atomiques : deux requêtes simultanées peuvent réserver le même créneau, car la base n'a aucune contrainte d'unicité ou d'exclusion.",
+        "fix": "Imposer la contrainte en base (par exemple une contrainte d'exclusion sur terrain, jour et plage horaire, ou un verrou sur la ligne du terrain) et convertir l'erreur d'intégrité en 409.",
+        "evidence": "if is_slot_taken(session, data):\n    raise HTTPException(status_code=409, detail=\"This slot is already booked\")\nbooking = BookingDB(",
+        "confidence": "medium"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "data.py",
+        "line": 6,
+        "problem": "Code mort : import `engine` inutilisé (qui ajoute une dépendance au module database), liste globale `bookings` inutilisée et fonction commentée `find_court`.",
+        "fix": "Supprimer l'import, la liste `bookings` et le bloc commenté.",
+        "evidence": "from database import engine\nbookings: list[dict] = []\n# def find_court(court_id: int) -> dict | None:",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "routers/bookings.py",
+        "line": 19,
+        "problem": "Paramètre mal orthographié `backeground_tasks`, incohérent avec les alias `Annotated` (`SessionDep`, `CurrentUser`) utilisés ailleurs.",
+        "fix": "Renommer en `background_tasks`.",
+        "evidence": "backeground_tasks: BackgroundTasks,\n...\nbackeground_tasks.add_task(send_booking_confirmation, current_user.email, booking.id)",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "routers/bookings.py",
+        "line": 53,
+        "problem": "Style de dépendances incohérent : `cancel_booking` utilise `Depends(...)` explicite alors que les autres endpoints utilisent les alias `SessionDep` et `CurrentUser` (même chose dans `search_courts`).",
+        "fix": "Utiliser `session: SessionDep` et `user: CurrentUser`, et retirer les imports devenus inutiles (`get_session`, `get_current_user`).",
+        "evidence": "session: Session = Depends(get_session),\nuser: UserDB = Depends(get_current_user),",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "main.py",
+        "line": 33,
+        "problem": "Les exceptions inattendues sont converties en 500 générique sans être journalisées : les erreurs de production ne laissent aucune trace. L'argument `exc` n'est pas utilisé.",
+        "fix": "Appeler `logging.getLogger(__name__).exception(\"Unhandled error\", exc_info=exc)` avant de renvoyer la réponse.",
+        "evidence": "async def unexpected_error_handler(request: Request, exc: Exception) -> JSONResponse:\n    return JSONResponse(status_code=500, content={\"detail\": \"Internal server error\"})",
+        "confidence": "medium"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "routers/auth.py",
+        "line": 2,
+        "problem": "Imports dupliqués : `schemas` et `security` sont importés deux fois, avec `User`, `UserCreate` et `hash_password` répétés.",
+        "fix": "Fusionner en un seul `from schemas import Token, User, UserCreate` et un seul `from security import ...`.",
+        "evidence": "from schemas import User, UserCreate\nfrom security import hash_password\nfrom schemas import Token, User, UserCreate\nfrom security import CurrentUser,create_access_token, hash_password, verify_password",
+        "confidence": "high"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "models.py",
+        "line": 6,
+        "problem": "`String` est importé deux fois.",
+        "fix": "Supprimer le second import de la ligne 6.",
+        "evidence": "from sqlalchemy import ForeignKey, Numeric, String\nfrom sqlalchemy import String",
+        "confidence": "high"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "tests/test_booking.py",
+        "line": 1,
+        "problem": "Le test importe `TestClient` depuis `conftest` au lieu de `fastapi.testclient`, ce qui couple le module de test aux fixtures ; l'ordre des imports est aussi incorrect.",
+        "fix": "Utiliser `from fastapi.testclient import TestClient` et regrouper les imports (standard, tiers, local).",
+        "evidence": "from routers import bookings\nimport pytest\nfrom conftest import TestClient",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "routers/courts.py",
+        "line": 63,
+        "problem": "Les bornes de durée (1 et 4) sont dupliquées par rapport à la règle de `BookingBase.duration` dans schemas.py ; elles peuvent diverger.",
+        "fix": "Définir `MIN_DURATION` et `MAX_DURATION` une seule fois (config.py ou schemas.py) et les utiliser aux deux endroits.",
+        "evidence": "hours: Annotated[int, Query(ge=1, le=4)],",
+        "confidence": "medium"
+      }
+    ]
+  },
+  "unverified_report": {
+    "summary": "Revue du projet « reservation » (application FastAPI de réservation de terrains) par les trois sous-agents. Suite de tests exécutée avec run_tests : 10 réussis, 0 échec, 9 avertissements. Points les plus graves : injection SQL dans la recherche de terrains (non authentifiée), codes de cadenas exposés, expiration des JWT non vérifiée, absence de contrôle de propriété sur la lecture et l'annulation des réservations, mot de passe admin en dur, et une comparaison `<=` qui rejette à tort des créneaux consécutifs. Les doublons entre agents ont été fusionnés ; les constats sont classés par catégorie (security, tests, quality).",
+    "findings": [
+      {
+        "severity": "critical",
+        "category": "security",
+        "file": "routers/courts.py",
+        "line": 52,
+        "problem": "Le paramètre `name` de l'utilisateur est injecté dans une requête SQL brute via une f-string, sur un endpoint sans authentification : injection SQL possible.",
+        "fix": "Utiliser un paramètre lié (`text(\"... ILIKE :pattern\")` avec `{\"pattern\": f\"%{name}%\"}`) ou l'ORM (`select(CourtDB).where(CourtDB.name.ilike(...))`).",
+        "evidence": "query = text(f\"SELECT * FROM courts WHERE name ILIKE '%{name}%'\")\nreturn session.execute(query).all()",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "routers/courts.py",
+        "line": 46,
+        "problem": "La route de recherche ne sélectionne pas les colonnes publiques : `SELECT *` renvoie `padlock_code` (code du cadenas) à des utilisateurs non authentifiés, en contournant le modèle de réponse `Court`.",
+        "fix": "Ne sélectionner que les colonnes publiques ou renvoyer le modèle `Court`, et ajouter une dépendance d'authentification si l'endpoint ne doit pas être public.",
+        "evidence": "def search_courts(name: str, session: Session = Depends(get_session)):\n    return [dict(row._mapping) for row in search_courts_by_name(session, name)]",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "security.py",
+        "line": 49,
+        "problem": "Le décodage JWT désactive la vérification de `exp` : un token reste valide indéfiniment, même après les 30 minutes de durée de vie prévues.",
+        "fix": "Supprimer l'argument `options` (PyJWT vérifie `exp` par défaut) ou mettre `\"verify_exp\": True`. Envisager de vérifier aussi `iat`, `aud` et `iss`.",
+        "evidence": "algorithms=[\"HS256\"],\noptions={\"verify_exp\": False},",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "routers/bookings.py",
+        "line": 45,
+        "problem": "`get_booking` authentifie l'appelant mais ne vérifie pas que la réservation lui appartient (IDOR) : tout utilisateur connecté peut lire n'importe quelle réservation par son identifiant. `cancel_booking` le vérifie, pas celui-ci.",
+        "fix": "Renvoyer 404 si `booking.user_id != current_user.id`, comme dans `cancel_booking`.",
+        "evidence": "booking = session.get(BookingDB, booking_id)\nif booking is None:\n    raise HTTPException(status_code=404, detail=\"Booking not found\")",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "security.py",
+        "line": 61,
+        "problem": "Mot de passe administrateur en clair dans le code source, comparé par égalité simple. La fonction n'est appelée nulle part, mais l'identifiant reste exposé dans le dépôt (signalé aussi par scan_secrets).",
+        "fix": "Supprimer la constante. Charger le secret depuis l'environnement ou un gestionnaire de secrets, ne stocker qu'un hash et vérifier avec `password_hash.verify`.",
+        "evidence": "ADMIN_PASSWORD = \"Adm1n-Club-2024!\"\n\ndef is_admin_password(password: str) -> bool:\n    return password == ADMIN_PASSWORD",
+        "confidence": "high"
+      },
+      {
+        "severity": "low",
+        "category": "security",
+        "file": "tests/test_auth.py",
+        "line": 7,
+        "problem": "Les tests utilisent un mot de passe fixe `secret123` et l'adresse `amad@example.com` (aussi dans tests/test_booking.py). Risque mineur, seulement si ces identifiants sont réutilisés hors tests.",
+        "fix": "Générer des identifiants de test aléatoires ou les lire depuis des variables d'environnement.",
+        "evidence": "json={\"email\": \"amad@example.com\", \"password\": \"secret123\"},",
+        "confidence": "medium"
+      },
+      {
+        "severity": "high",
+        "category": "tests",
+        "file": "routers/bookings.py",
+        "line": 53,
+        "problem": "La route `DELETE /bookings/{booking_id}` n'a aucun test : ni annulation réussie (204), ni refus d'annuler la réservation d'autrui (404).",
+        "fix": "Ajouter des tests : annulation de sa propre réservation (204, puis GET renvoie 404) et annulation de la réservation d'un autre utilisateur (404, et la réservation n'est pas supprimée).",
+        "evidence": "if booking is None or booking.user_id != user.id:",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "tests",
+        "file": "routers/courts.py",
+        "line": 46,
+        "problem": "`GET /courts/search` et `search_courts_by_name` ne sont pas testés, et aucun test ne vérifierait l'injection SQL.",
+        "fix": "Ajouter un test de recherche normale et un test avec un guillemet dans `name` ; passer à un paramètre lié pour que le test d'injection réussisse.",
+        "evidence": "query = text(f\"SELECT * FROM courts WHERE name ILIKE '%{name}%'\")",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "tests",
+        "file": "routers/courts.py",
+        "line": 15,
+        "problem": "`GET /courts/{court_id}` et la dépendance `get_valid_court` n'ont aucun test (cas d'un identifiant valide, inconnu, ou invalide comme 0).",
+        "fix": "Tester un identifiant connu (200), un identifiant inconnu (404) et `court_id=0` (validation rejetée).",
+        "evidence": "def get_court(court: ValidCourt) -> CourtDB:",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "tests",
+        "file": "routers/courts.py",
+        "line": 60,
+        "problem": "`GET /courts/{court_id}/quote` n'a aucun test : ni calcul du total (prix × heures), ni bornes de `hours` (1 à 4), ni court inconnu.",
+        "fix": "Ajouter des tests du total, de `hours=0` et `hours=5` (422) et d'un court inconnu (404).",
+        "evidence": "hours: Annotated[int, Query(ge=1, le=4)],",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "tests",
+        "file": "routers/auth.py",
+        "line": 41,
+        "problem": "`GET /auth/me` et `get_current_user` ne sont testés que indirectement : aucun test de token valide, invalide ou absent sur cette route.",
+        "fix": "Ajouter des tests : token valide (utilisateur renvoyé), token invalide (401), absence de token (401).",
+        "evidence": "def read_me(current_user: CurrentUser) -> UserDB:",
+        "confidence": "high"
+      },
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "main.py",
+        "line": 26,
+        "problem": "Le middleware de temps de traitement (`X-Process-Time`), le gestionnaire d'erreurs 500 et la route `GET /` ne sont pas testés.",
+        "fix": "Ajouter un test de l'en-tête de temps, un test d'une exception forcée renvoyant un JSON 500, et un test de santé de `GET /` (200).",
+        "evidence": "async def unexpected_error_handler(request: Request, exc: Exception) -> JSONResponse:",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "security.py",
+        "line": 17,
+        "problem": "Les fonctions `hash_password`, `verify_password`, `create_access_token` et `is_admin_password` n'ont pas de tests unitaires ; la branche de `is_admin_password` n'est jamais exercée.",
+        "fix": "Ajouter des tests : aller-retour hash/vérification, création et décodage de token, vérification du mot de passe admin (vrai et faux), et `is_slot_taken` pour des créneaux adjacents.",
+        "evidence": "def is_admin_password(password: str) -> bool:",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "schemas.py",
+        "line": 19,
+        "problem": "Le validateur `day_not_in_past` n'a pas de test pour une date passée.",
+        "fix": "Ajouter un test vérifiant qu'une réservation pour la veille renvoie 422.",
+        "evidence": "def day_not_in_past(cls, value: date) -> date:",
+        "confidence": "medium"
+      },
+      {
+        "severity": "high",
+        "category": "quality",
+        "file": "data.py",
+        "line": 32,
+        "problem": "Les créneaux sont des intervalles semi-ouverts, mais le test de chevauchement utilise `<=` : une réservation de 9 h à 10 h est rejetée si une autre commence à 10 h, alors qu'il n'y a pas de chevauchement. Aucun test ne couvre les créneaux consécutifs.",
+        "fix": "Remplacer par `BookingDB.start_hour < new_end` et ajouter un test de réservations consécutives.",
+        "evidence": ".where(BookingDB.court_id == data.court_id)\n.where(BookingDB.day == data.day)\n.where(BookingDB.start_hour <= new_end)",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "routers/courts.py",
+        "line": 42,
+        "problem": "Le filtre `max_price` exclut les terrains dont le prix est exactement égal au maximum, alors qu'il devrait être inclusif.",
+        "fix": "Utiliser `CourtDB.price_per_hour <= max_price`.",
+        "evidence": "if max_price is not None:\n    statement = statement.where(CourtDB.price_per_hour < max_price)",
+        "confidence": "medium"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "schemas.py",
+        "line": 12,
+        "problem": "`start_hour` et `duration` sont validés séparément : `start_hour=21, duration=4` est accepté et se termine à 25 h, en dehors des horaires d'ouverture.",
+        "fix": "Ajouter un validateur de modèle vérifiant `start_hour + duration <= heure de fermeture`, avec la fermeture définie comme constante.",
+        "evidence": "start_hour: int = Field(ge=8, le=21)\nduration: int = Field(ge=1, le=4)",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "emails.py",
+        "line": 14,
+        "problem": "`except Exception` avale silencieusement toutes les erreurs d'envoi sans journalisation, et la connexion SMTP est établie hors du `try`.",
+        "fix": "Capturer `smtplib.SMTPException` (ou `OSError`), journaliser avec `logging.exception` et placer le `try` autour de tout le bloc `with`.",
+        "evidence": "with smtplib.SMTP(settings.smtp_host, settings.smtp_port) as smtp:\n    try:\n        smtp.send_message(message)\n    except Exception:",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "routers/bookings.py",
+        "line": 22,
+        "problem": "La vérification de disponibilité puis l'insertion ne sont pas atomiques : deux requêtes simultanées peuvent réserver le même créneau, car la base n'a aucune contrainte d'unicité ou d'exclusion.",
+        "fix": "Imposer la contrainte en base (par exemple une contrainte d'exclusion sur terrain, jour et plage horaire, ou un verrou sur la ligne du terrain) et convertir l'erreur d'intégrité en 409.",
+        "evidence": "if is_slot_taken(session, data):\n    raise HTTPException(status_code=409, detail=\"This slot is already booked\")\nbooking = BookingDB(",
+        "confidence": "medium"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "data.py",
+        "line": 6,
+        "problem": "Code mort : import `engine` inutilisé (qui ajoute une dépendance au module database), liste globale `bookings` inutilisée et fonction commentée `find_court`.",
+        "fix": "Supprimer l'import, la liste `bookings` et le bloc commenté.",
+        "evidence": "from database import engine\nbookings: list[dict] = []\n# def find_court(court_id: int) -> dict | None:",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "routers/bookings.py",
+        "line": 19,
+        "problem": "Paramètre mal orthographié `backeground_tasks`, incohérent avec les alias `Annotated` (`SessionDep`, `CurrentUser`) utilisés ailleurs.",
+        "fix": "Renommer en `background_tasks`.",
+        "evidence": "backeground_tasks: BackgroundTasks,\n...\nbackeground_tasks.add_task(send_booking_confirmation, current_user.email, booking.id)",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "routers/bookings.py",
+        "line": 53,
+        "problem": "Style de dépendances incohérent : `cancel_booking` utilise `Depends(...)` explicite alors que les autres endpoints utilisent les alias `SessionDep` et `CurrentUser` (même chose dans `search_courts`).",
+        "fix": "Utiliser `session: SessionDep` et `user: CurrentUser`, et retirer les imports devenus inutiles (`get_session`, `get_current_user`).",
+        "evidence": "session: Session = Depends(get_session),\nuser: UserDB = Depends(get_current_user),",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "main.py",
+        "line": 33,
+        "problem": "Les exceptions inattendues sont converties en 500 générique sans être journalisées : les erreurs de production ne laissent aucune trace. L'argument `exc` n'est pas utilisé.",
+        "fix": "Appeler `logging.getLogger(__name__).exception(\"Unhandled error\", exc_info=exc)` avant de renvoyer la réponse.",
+        "evidence": "async def unexpected_error_handler(request: Request, exc: Exception) -> JSONResponse:\n    return JSONResponse(status_code=500, content={\"detail\": \"Internal server error\"})",
+        "confidence": "medium"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "routers/auth.py",
+        "line": 2,
+        "problem": "Imports dupliqués : `schemas` et `security` sont importés deux fois, avec `User`, `UserCreate` et `hash_password` répétés.",
+        "fix": "Fusionner en un seul `from schemas import Token, User, UserCreate` et un seul `from security import ...`.",
+        "evidence": "from schemas import User, UserCreate\nfrom security import hash_password\nfrom schemas import Token, User, UserCreate\nfrom security import CurrentUser,create_access_token, hash_password, verify_password",
+        "confidence": "high"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "models.py",
+        "line": 6,
+        "problem": "`String` est importé deux fois.",
+        "fix": "Supprimer le second import de la ligne 6.",
+        "evidence": "from sqlalchemy import ForeignKey, Numeric, String\nfrom sqlalchemy import String",
+        "confidence": "high"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "tests/test_booking.py",
+        "line": 1,
+        "problem": "Le test importe `TestClient` depuis `conftest` au lieu de `fastapi.testclient`, ce qui couple le module de test aux fixtures ; l'ordre des imports est aussi incorrect.",
+        "fix": "Utiliser `from fastapi.testclient import TestClient` et regrouper les imports (standard, tiers, local).",
+        "evidence": "from routers import bookings\nimport pytest\nfrom conftest import TestClient",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "tests/test_booking.py",
+        "line": 31,
+        "problem": "La date de demain et le payload de réservation sont recréés dans chaque test : toute modification du format doit être faite à plusieurs endroits.",
+        "fix": "Ajouter une fonction d'aide ou une fixture, par exemple `make_booking_payload(court_id, start_hour, duration)`.",
+        "evidence": "tomorrow = date.today() + timedelta(days=1)",
+        "confidence": "high"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "routers/courts.py",
+        "line": 63,
+        "problem": "Les bornes de durée (1 et 4) sont dupliquées par rapport à la règle de `BookingBase.duration` dans schemas.py ; elles peuvent diverger.",
+        "fix": "Définir `MIN_DURATION` et `MAX_DURATION` une seule fois (config.py ou schemas.py) et les utiliser aux deux endroits.",
+        "evidence": "hours: Annotated[int, Query(ge=1, le=4)],",
+        "confidence": "medium"
+      }
+    ]
+  },
+  "rejected": [
+    {
+      "finding": {
+        "severity": "low",
+        "category": "security",
+        "file": "tests/test_auth.py",
+        "line": 7,
+        "problem": "Les tests utilisent un mot de passe fixe `secret123` et l'adresse `amad@example.com` (aussi dans tests/test_booking.py). Risque mineur, seulement si ces identifiants sont réutilisés hors tests.",
+        "fix": "Générer des identifiants de test aléatoires ou les lire depuis des variables d'environnement.",
+        "evidence": "json={\"email\": \"amad@example.com\", \"password\": \"secret123\"},",
+        "confidence": "medium"
+      },
+      "reason": "Des identifiants fictifs dans des tests sont courants et n'ont pas d'effet concret tant qu'ils ne sont pas réutilisés hors tests ; c'est une supposition sans impact démontré."
+    },
+    {
+      "finding": {
+        "severity": "low",
+        "category": "quality",
+        "file": "tests/test_booking.py",
+        "line": 31,
+        "problem": "La date de demain et le payload de réservation sont recréés dans chaque test : toute modification du format doit être faite à plusieurs endroits.",
+        "fix": "Ajouter une fonction d'aide ou une fixture, par exemple `make_booking_payload(court_id, start_hour, duration)`.",
+        "evidence": "tomorrow = date.today() + timedelta(days=1)",
+        "confidence": "high"
+      },
+      "reason": "Répéter la date de demain dans chaque test est une préférence de style de test sans effet concret sur le comportement ou la fiabilité."
+    }
+  ],
+  "verifier_cost_usd": 0.008953645,
+  "unverified_cost_usd": 0.02011404,
+  "unverified_duration_s": 59
+}

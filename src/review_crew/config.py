@@ -30,7 +30,7 @@ class ProjectConfig(BaseModel):
     ignore: list[str] = []
     models: Models = Models()
     test_env: dict[str, str] = {}
-    verify: bool = False
+    verify: bool = True  # measured in evals/results/team-verified
 
     @field_validator("ignore")
     @classmethod

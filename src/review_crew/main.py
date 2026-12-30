@@ -117,7 +117,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--allow-tests", action="store_true", help="run the project's tests without asking: only for code you trust"
     )
     parser.add_argument(
-        "--verify", action="store_true", help="reread the code of each finding and drop those it does not show"
+        "--no-verify", action="store_true", help="skip the verifier that rereads the code of each finding"
     )
     parser.add_argument("--markdown", metavar="FILE", type=Path, help="also write the report as a GitHub comment")
     args = parser.parse_args(argv)
@@ -152,7 +152,7 @@ def run(argv: list[str] | None = None) -> int:
             permission = ask_before_running if can_run_tests else refuse_tests
         options = team_options(args.target, permission, args.resume, config, changes)
         question = None if args.resume else review_question(changes, run_tests=can_run_tests)
-        verifier = partial(verify, target=args.target, config=config) if args.verify or config.verify else None
+        verifier = partial(verify, target=args.target, config=config) if config.verify and not args.no_verify else None
         report, rejected = asyncio.run(run_agent(options, question, changes, not args.ci, verifier))
 
     if report and args.markdown:

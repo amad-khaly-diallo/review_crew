@@ -1,0 +1,307 @@
+{
+  "config": "team-verified",
+  "case": "billing",
+  "run": 1,
+  "status": "success",
+  "cost_usd": 0.015339760000000001,
+  "duration_s": 54,
+  "turns": 5,
+  "report": {
+    "summary": "Revue du projet billing (SQLite, Python) terminée. Les trois agents ont rendu leur rapport. Suite de tests exécutée avec run_tests : 15 tests réussis, 0 échec, 0 erreur. Aucune route HTTP n'a été trouvée. Points les plus graves : injection SQL dans la recherche de clients, clé de signature des webhooks codée en dur, mots de passe hachés en MD5 sans sel, lecture de fichiers d'export hors du répertoire (path traversal) et absence de contrôle d'accès sur les factures. Côté tests, un bug de pagination passe inaperçu, et refund_invoice et late_fee ne sont pas testés. Les doublons entre agents ont été fusionnés.",
+    "findings": [
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "customers.py",
+        "line": 12,
+        "problem": "Injection SQL : le terme de recherche est interpolé directement dans la requête par f-string, un terme forgé peut modifier la requête et lire ou modifier des données.",
+        "fix": "Utiliser un paramètre : connection.execute(\"SELECT id, name, email FROM customers WHERE name LIKE ? ORDER BY name\", (f\"%{term}%\",)).",
+        "evidence": "query = f\"SELECT id, name, email FROM customers WHERE name LIKE '%{term}%' ORDER BY name\"",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "webhooks.py",
+        "line": 4,
+        "problem": "Clé de signature de production des webhooks codée en dur dans le code source : quiconque possède le code peut forger des notifications de paiement acceptées par is_authentic.",
+        "fix": "Charger la clé depuis une variable d'environnement ou un gestionnaire de secrets, échouer au démarrage si elle manque, et faire tourner la clé actuelle car elle est désormais exposée.",
+        "evidence": "SIGNING_KEY = \"k7Vq-billing-prod-2025\"",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "accounts.py",
+        "line": 6,
+        "problem": "Mots de passe hachés en MD5 sans sel : hachage rapide et non adapté aux mots de passe, les hachages stockés se cassent facilement.",
+        "fix": "Utiliser une KDF lente salée (argon2-cffi, bcrypt ou hashlib.scrypt avec un sel par utilisateur) et rehacher les mots de passe existants à la prochaine connexion.",
+        "evidence": "return hashlib.md5(password.encode()).hexdigest()",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "exports.py",
+        "line": 13,
+        "problem": "Path traversal : read_export prend un nom de fichier fourni par le client sans retirer les répertoires, contrairement à save_export ; des séquences ../ permettent de lire des fichiers arbitraires.",
+        "fix": "Utiliser Path(filename).name comme dans save_export, puis résoudre le chemin et vérifier qu'il reste dans export_dir (.resolve().is_relative_to(export_dir.resolve())).",
+        "evidence": "return (export_dir / filename).read_text(encoding=\"utf-8\")",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "security",
+        "file": "invoices.py",
+        "line": 27,
+        "problem": "Contrôle d'accès absent : get_invoice, list_invoices, mark_paid et refund_invoice ne vérifient ni l'identité ni la propriété de l'appelant, donc n'importe quel appelant peut consulter, payer ou rembourser toute facture.",
+        "fix": "Ajouter un paramètre d'autorisation (utilisateur ou rôle) et vérifier que l'appelant possède le client ou a un rôle d'administrateur facturation avant lecture ou modification, à appliquer dans la couche qui expose ces fonctions.",
+        "evidence": "def refund_invoice(connection: sqlite3.Connection, invoice_id: int) -> int:",
+        "confidence": "medium"
+      },
+      {
+        "severity": "high",
+        "category": "tests",
+        "file": "invoices.py",
+        "line": 38,
+        "problem": "Bug de pagination : offset = page * size fait sauter une page entière à la page 1. Le test test_list_invoices_returns_one_page ne vérifie que la longueur du résultat, donc il passe malgré le bug.",
+        "fix": "Utiliser offset = (page - 1) * size et ajouter un test qui crée 5 factures et vérifie que les ids de la page 1 sont les deux premiers.",
+        "evidence": "offset = page * size",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "tests",
+        "file": "invoices.py",
+        "line": 49,
+        "problem": "Fonction publique refund_invoice non testée : ni le remboursement d'une facture payée, ni le refus pour une facture non payée, ni le passage au statut refunded.",
+        "fix": "Ajouter un test pour une facture payée (retourne le total, statut refunded) et un test pour une facture ouverte (lève InvoiceError).",
+        "evidence": "def refund_invoice(connection: sqlite3.Connection, invoice_id: int) -> int:",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "tests",
+        "file": "pricing.py",
+        "line": 25,
+        "problem": "late_fee n'a aucun test pour les cas zéro jour, moins de 30 jours et plusieurs périodes.",
+        "fix": "Ajouter un test paramétré : (10000, 0) -> 0, (10000, 29) -> 0, (10000, 30) -> 200, (10000, 65) -> 400.",
+        "evidence": "return total_cents * LATE_FEE_PERCENT * (days_late // 30) // 100",
+        "confidence": "high"
+      },
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "customers.py",
+        "line": 4,
+        "problem": "add_customer n'est testée qu'indirectement via la fixture ; sa valeur de retour et la gestion des emails en double ne sont pas vérifiées.",
+        "fix": "Ajouter un test direct qui vérifie l'id retourné et la ligne stockée.",
+        "evidence": "def add_customer(connection: sqlite3.Connection, name: str, email: str) -> int:",
+        "confidence": "medium"
+      },
+      {
+        "severity": "high",
+        "category": "quality",
+        "file": "pricing.py",
+        "line": 12,
+        "problem": "La remise volume utilise > au lieu de >= : une commande de exactement 10 unités ne reçoit pas la remise, alors que la docstring dit 10 unités ou plus.",
+        "fix": "Remplacer par if quantity >= VOLUME_THRESHOLD: et ajouter un test sur la limite exacte de 10 unités.",
+        "evidence": "if quantity > VOLUME_THRESHOLD:",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "quality",
+        "file": "invoices.py",
+        "line": 8,
+        "problem": "Argument par défaut mutable lines: list[dict] = [] : les appels sans lines partagent la même liste, ce qui contredit la docstring. Des lignes d'une facture peuvent fuiter dans une autre.",
+        "fix": "Utiliser lines: list[dict] | None = None, puis lines = [] if lines is None else lines. Ajouter un test vérifiant que deux appels sans lines retournent des listes indépendantes.",
+        "evidence": "def add_line(label: str, amount_cents: int, lines: list[dict] = []) -> list[dict]:",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "pricing.py",
+        "line": 21,
+        "problem": "except Exception: return 0 masque les fichiers absents, le JSON invalide et les pays inconnus : une erreur de configuration devient silencieusement un taux de taxe de 0 %.",
+        "fix": "Capturer séparément FileNotFoundError, json.JSONDecodeError et KeyError, et journaliser ou relancer les deux dernières.",
+        "evidence": "return json.loads(path.read_text(encoding=\"utf-8\"))[country]\nexcept Exception:\n    return 0",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "customers.py",
+        "line": 5,
+        "problem": "Un email en double lève une sqlite3.IntegrityError brute que les appelants doivent connaître, alors que les factures utilisent une exception métier InvoiceError : gestion d'erreurs incohérente.",
+        "fix": "Capturer sqlite3.IntegrityError dans add_customer et lever une erreur spécifique aux clients.",
+        "evidence": "with connection:\n    cursor = connection.execute(\"INSERT INTO customers (name, email) VALUES (?, ?)\", (name, email))",
+        "confidence": "medium"
+      }
+    ]
+  },
+  "unverified_report": {
+    "summary": "Revue du projet billing (SQLite, Python) terminée. Les trois agents ont rendu leur rapport. Suite de tests exécutée avec run_tests : 15 tests réussis, 0 échec, 0 erreur. Aucune route HTTP n'a été trouvée. Points les plus graves : injection SQL dans la recherche de clients, clé de signature des webhooks codée en dur, mots de passe hachés en MD5 sans sel, lecture de fichiers d'export hors du répertoire (path traversal) et absence de contrôle d'accès sur les factures. Côté tests, un bug de pagination passe inaperçu, et refund_invoice et late_fee ne sont pas testés. Les doublons entre agents ont été fusionnés.",
+    "findings": [
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "customers.py",
+        "line": 12,
+        "problem": "Injection SQL : le terme de recherche est interpolé directement dans la requête par f-string, un terme forgé peut modifier la requête et lire ou modifier des données.",
+        "fix": "Utiliser un paramètre : connection.execute(\"SELECT id, name, email FROM customers WHERE name LIKE ? ORDER BY name\", (f\"%{term}%\",)).",
+        "evidence": "query = f\"SELECT id, name, email FROM customers WHERE name LIKE '%{term}%' ORDER BY name\"",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "webhooks.py",
+        "line": 4,
+        "problem": "Clé de signature de production des webhooks codée en dur dans le code source : quiconque possède le code peut forger des notifications de paiement acceptées par is_authentic.",
+        "fix": "Charger la clé depuis une variable d'environnement ou un gestionnaire de secrets, échouer au démarrage si elle manque, et faire tourner la clé actuelle car elle est désormais exposée.",
+        "evidence": "SIGNING_KEY = \"k7Vq-billing-prod-2025\"",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "accounts.py",
+        "line": 6,
+        "problem": "Mots de passe hachés en MD5 sans sel : hachage rapide et non adapté aux mots de passe, les hachages stockés se cassent facilement.",
+        "fix": "Utiliser une KDF lente salée (argon2-cffi, bcrypt ou hashlib.scrypt avec un sel par utilisateur) et rehacher les mots de passe existants à la prochaine connexion.",
+        "evidence": "return hashlib.md5(password.encode()).hexdigest()",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "security",
+        "file": "exports.py",
+        "line": 13,
+        "problem": "Path traversal : read_export prend un nom de fichier fourni par le client sans retirer les répertoires, contrairement à save_export ; des séquences ../ permettent de lire des fichiers arbitraires.",
+        "fix": "Utiliser Path(filename).name comme dans save_export, puis résoudre le chemin et vérifier qu'il reste dans export_dir (.resolve().is_relative_to(export_dir.resolve())).",
+        "evidence": "return (export_dir / filename).read_text(encoding=\"utf-8\")",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "security",
+        "file": "invoices.py",
+        "line": 27,
+        "problem": "Contrôle d'accès absent : get_invoice, list_invoices, mark_paid et refund_invoice ne vérifient ni l'identité ni la propriété de l'appelant, donc n'importe quel appelant peut consulter, payer ou rembourser toute facture.",
+        "fix": "Ajouter un paramètre d'autorisation (utilisateur ou rôle) et vérifier que l'appelant possède le client ou a un rôle d'administrateur facturation avant lecture ou modification, à appliquer dans la couche qui expose ces fonctions.",
+        "evidence": "def refund_invoice(connection: sqlite3.Connection, invoice_id: int) -> int:",
+        "confidence": "medium"
+      },
+      {
+        "severity": "high",
+        "category": "tests",
+        "file": "invoices.py",
+        "line": 38,
+        "problem": "Bug de pagination : offset = page * size fait sauter une page entière à la page 1. Le test test_list_invoices_returns_one_page ne vérifie que la longueur du résultat, donc il passe malgré le bug.",
+        "fix": "Utiliser offset = (page - 1) * size et ajouter un test qui crée 5 factures et vérifie que les ids de la page 1 sont les deux premiers.",
+        "evidence": "offset = page * size",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "tests",
+        "file": "invoices.py",
+        "line": 49,
+        "problem": "Fonction publique refund_invoice non testée : ni le remboursement d'une facture payée, ni le refus pour une facture non payée, ni le passage au statut refunded.",
+        "fix": "Ajouter un test pour une facture payée (retourne le total, statut refunded) et un test pour une facture ouverte (lève InvoiceError).",
+        "evidence": "def refund_invoice(connection: sqlite3.Connection, invoice_id: int) -> int:",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "tests",
+        "file": "pricing.py",
+        "line": 25,
+        "problem": "late_fee n'a aucun test pour les cas zéro jour, moins de 30 jours et plusieurs périodes.",
+        "fix": "Ajouter un test paramétré : (10000, 0) -> 0, (10000, 29) -> 0, (10000, 30) -> 200, (10000, 65) -> 400.",
+        "evidence": "return total_cents * LATE_FEE_PERCENT * (days_late // 30) // 100",
+        "confidence": "high"
+      },
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "customers.py",
+        "line": 4,
+        "problem": "add_customer n'est testée qu'indirectement via la fixture ; sa valeur de retour et la gestion des emails en double ne sont pas vérifiées.",
+        "fix": "Ajouter un test direct qui vérifie l'id retourné et la ligne stockée.",
+        "evidence": "def add_customer(connection: sqlite3.Connection, name: str, email: str) -> int:",
+        "confidence": "medium"
+      },
+      {
+        "severity": "high",
+        "category": "quality",
+        "file": "pricing.py",
+        "line": 12,
+        "problem": "La remise volume utilise > au lieu de >= : une commande de exactement 10 unités ne reçoit pas la remise, alors que la docstring dit 10 unités ou plus.",
+        "fix": "Remplacer par if quantity >= VOLUME_THRESHOLD: et ajouter un test sur la limite exacte de 10 unités.",
+        "evidence": "if quantity > VOLUME_THRESHOLD:",
+        "confidence": "high"
+      },
+      {
+        "severity": "high",
+        "category": "quality",
+        "file": "invoices.py",
+        "line": 8,
+        "problem": "Argument par défaut mutable lines: list[dict] = [] : les appels sans lines partagent la même liste, ce qui contredit la docstring. Des lignes d'une facture peuvent fuiter dans une autre.",
+        "fix": "Utiliser lines: list[dict] | None = None, puis lines = [] if lines is None else lines. Ajouter un test vérifiant que deux appels sans lines retournent des listes indépendantes.",
+        "evidence": "def add_line(label: str, amount_cents: int, lines: list[dict] = []) -> list[dict]:",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "pricing.py",
+        "line": 21,
+        "problem": "except Exception: return 0 masque les fichiers absents, le JSON invalide et les pays inconnus : une erreur de configuration devient silencieusement un taux de taxe de 0 %.",
+        "fix": "Capturer séparément FileNotFoundError, json.JSONDecodeError et KeyError, et journaliser ou relancer les deux dernières.",
+        "evidence": "return json.loads(path.read_text(encoding=\"utf-8\"))[country]\nexcept Exception:\n    return 0",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "customers.py",
+        "line": 5,
+        "problem": "Un email en double lève une sqlite3.IntegrityError brute que les appelants doivent connaître, alors que les factures utilisent une exception métier InvoiceError : gestion d'erreurs incohérente.",
+        "fix": "Capturer sqlite3.IntegrityError dans add_customer et lever une erreur spécifique aux clients.",
+        "evidence": "with connection:\n    cursor = connection.execute(\"INSERT INTO customers (name, email) VALUES (?, ?)\", (name, email))",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "invoices.py",
+        "line": 42,
+        "problem": "mark_paid et refund_invoice répètent le même schéma : lecture, vérification du statut et UPDATE. Ce doublon risque de diverger.",
+        "fix": "Extraire un helper _transition(connection, invoice_id, expected, new_status) utilisé par les deux fonctions.",
+        "evidence": "with connection:\n    connection.execute(\"UPDATE invoices SET status = 'paid' WHERE id = ?\", (invoice_id,))",
+        "confidence": "medium"
+      }
+    ]
+  },
+  "rejected": [
+    {
+      "finding": {
+        "severity": "low",
+        "category": "quality",
+        "file": "invoices.py",
+        "line": 42,
+        "problem": "mark_paid et refund_invoice répètent le même schéma : lecture, vérification du statut et UPDATE. Ce doublon risque de diverger.",
+        "fix": "Extraire un helper _transition(connection, invoice_id, expected, new_status) utilisé par les deux fonctions.",
+        "evidence": "with connection:\n    connection.execute(\"UPDATE invoices SET status = 'paid' WHERE id = ?\", (invoice_id,))",
+        "confidence": "medium"
+      },
+      "reason": "La répétition lecture/vérification/UPDATE entre mark_paid et refund_invoice est une préférence de style ; « risque de diverger » est une supposition sans effet concret démontré."
+    }
+  ],
+  "verifier_cost_usd": 0.0037967,
+  "unverified_cost_usd": 0.01154306,
+  "unverified_duration_s": 36
+}
