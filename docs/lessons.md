@@ -46,7 +46,8 @@ All costs are the ones reported by the SDK.
 | The verifier, per review | under $0.01 |
 | One review in CI of a two-file pull request | $0.01 |
 | All saved eval runs (12 reviews) | $0.22 |
-| Everything spent on the work described here (evals, leak test, self-review, CI runs) | about $0.30 |
+| The run recorded for the demo GIF (team and verifier) | $0.024 |
+| Everything spent on the work described here (evals, leak test, self-review, CI runs, demo) | about $0.33 |
 
 The budget cap is $0.60 per pass, and the verifier has its own. The caps were never reached in these runs.
 

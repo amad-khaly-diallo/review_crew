@@ -6,6 +6,8 @@ Une équipe d'agents Claude relit un projet Python en lecture seule et rend un r
 
 C'est un projet d'apprentissage construit avec le Claude Agent SDK pour Python. Ce n'est pas un produit. Les choix, les échecs et les coûts sont racontés dans [docs/lessons.md](docs/lessons.md) (en anglais).
 
+![Une relecture du projet billing](docs/demo.gif)
+
 ## Le problème
 
 Un seul agent à qui l'on demande de tout relire mélange les sujets. Il commence par la sécurité, dérive vers le style, oublie les tests. Chaque fichier lu reste dans son contexte, qui se remplit vite. À la fin, il a moins de place pour raisonner sur ce qu'il a trouvé.
