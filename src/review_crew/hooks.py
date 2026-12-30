@@ -51,6 +51,17 @@ def make_block_sensitive_reads(root: Path, ignore: list[str] | None = None):
     return block_sensitive_reads
 
 
+async def keep_subagents_in_foreground(
+    input_data: HookInput, tool_use_id: str | None, context: HookContext
+) -> HookJSONOutput:
+    """Refuse background subagents: the lead could answer before their reports arrive."""
+    if input_data["hook_event_name"] != "PreToolUse":
+        return {}
+    if input_data["tool_input"].get("run_in_background"):
+        return deny("Run subagents in the foreground: their reports are needed before the final report.")
+    return {}
+
+
 AUDIT_FILE = Path(__file__).resolve().parents[2] / "audit.jsonl"
 
 

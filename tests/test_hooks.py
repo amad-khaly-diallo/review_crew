@@ -69,3 +69,13 @@ def test_ignored_paths_are_denied(tmp_path):
     for path, denied in [("migrations/1.py", True), ("migrations.py", False)]:
         data = {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": path}}
         assert bool(asyncio.run(hook(data, None, None))) is denied
+
+
+@pytest.mark.parametrize(("background", "expected"), [(True, "deny"), (False, None), (None, None)])
+def test_subagents_must_run_in_the_foreground(background, expected):
+    tool_input = {"subagent_type": "test_reviewer", "prompt": "Review"}
+    if background is not None:
+        tool_input["run_in_background"] = background
+    data = {"hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_input": tool_input}
+    result = asyncio.run(hooks.keep_subagents_in_foreground(data, None, None))
+    assert result.get("hookSpecificOutput", {}).get("permissionDecision") == expected

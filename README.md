@@ -168,7 +168,7 @@ jobs:
 
 Chaque push déclenche une relecture payante. N'ajoutez `allow-tests: "true"` que si vous faites confiance à toutes les personnes qui peuvent pousser du code : les tests tournent dans le même job que la clé API, et du code malveillant pourrait la lire.
 
-L'action n'a pas encore tourné sur GitHub. Seul son script a été essayé en local, avec de fausses commandes `uv` et `gh`.
+L'action a tourné sur une vraie pull request d'un autre projet (0,01 $ pour deux fichiers de configuration). Ce premier essai a montré un défaut : le chef d'équipe avait lancé ses sous-agents en arrière-plan et rendu un rapport vide sans les attendre, avec une vérification verte. Un hook refuse maintenant les sous-agents en arrière-plan.
 
 ## Tests
 
