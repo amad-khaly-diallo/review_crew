@@ -18,6 +18,7 @@ class Models(BaseModel):
     security_reviewer: str = "haiku"
     test_reviewer: str = "haiku"
     quality_reviewer: str = "haiku"
+    verifier: str = "haiku"
 
 
 class ProjectConfig(BaseModel):
@@ -29,6 +30,7 @@ class ProjectConfig(BaseModel):
     ignore: list[str] = []
     models: Models = Models()
     test_env: dict[str, str] = {}
+    verify: bool = True  # measured in evals/results/team-verified
 
     @field_validator("ignore")
     @classmethod

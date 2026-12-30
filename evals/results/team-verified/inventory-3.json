@@ -1,0 +1,262 @@
+{
+  "config": "team-verified",
+  "case": "inventory",
+  "run": 3,
+  "status": "success",
+  "cost_usd": 0.015165890000000001,
+  "duration_s": 63,
+  "turns": 5,
+  "report": {
+    "summary": "Revue du projet inventory (/tmp/tmp6y04mnb3/inventory). Sécurité : aucune vulnérabilité confirmée (pas d'authentification, requêtes SQL paramétrées, pas de secret détecté). Tests : run_tests a exécuté la suite, 16 réussis, 0 échec, 0 erreur ; lacunes de couverture sur les cas limites de low_stock et l'ordre des résultats, et sur le contrôle des types. Qualité : le point le plus important est l'absence de validation du type de units (un flottant comme 2.5 passe et corrompt le stock) ; s'y ajoutent la gestion d'erreurs de connect, de la duplication entre receive et ship, et quelques points mineurs. Après fusion des doublons, 11 constats au total.",
+    "findings": [
+      {
+        "severity": "high",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 72,
+        "problem": "Le type de `units` n'est pas vérifié à l'exécution : `_require_positive` contrôle seulement `units <= 0`. Un appel comme `receive(conn, \"PEN\", 2.5)` passe la validation, puis SQLite stocke une valeur REAL dans la colonne INTEGER, ce qui fausse silencieusement le stock. Les tests paramétrés ne couvrent que 0 et -1, donc ce défaut n'est pas détecté.",
+        "fix": "Ajouter `if not isinstance(units, int) or isinstance(units, bool): raise InventoryError(...)` dans `_require_positive` (ou renommer la fonction en `_validate_units`), puis ajouter des tests avec 2.5 (et True) sur receive et ship, en vérifiant que la quantité reste inchangée.",
+        "evidence": "def _require_positive(units: int) -> None:\n    if units <= 0:\n        raise InventoryError(\"The number of units must be positive\")",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 18,
+        "problem": "Pas de gestion d'erreurs dans `connect` : une erreur SQLite à l'ouverture ou à la création du schéma (chemin invalide, fichier qui n'est pas une base) remonte en `sqlite3.Error` brut, et si `execute(SCHEMA)` échoue, la connexion déjà ouverte n'est jamais fermée.",
+        "fix": "Envelopper l'ouverture et `execute(SCHEMA)` dans un `try` ; en cas d'échec, fermer la connexion puis lever `InventoryError` avec `from error`, en cohérence avec `add_product`.",
+        "evidence": "connection = sqlite3.connect(path)\nconnection.row_factory = sqlite3.Row\nconnection.execute(SCHEMA)",
+        "confidence": "high"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 28,
+        "problem": "`if not sku or not name` accepte les chaînes composées uniquement d'espaces (\"   \"), ce qui crée des SKU invisibles et difficiles à retrouver.",
+        "fix": "Normaliser avec `sku = sku.strip()` et `name = name.strip()` avant le contrôle, puis ajouter un test avec un SKU d'espaces.",
+        "evidence": "if not sku or not name:\n    raise InventoryError(\"A product needs a SKU and a name\")",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 61,
+        "problem": "Dans `ship`, la vérification se fait en deux requêtes non atomiques : après un UPDATE sans effet, `get_quantity` relit le stock. Un autre écrivain peut modifier la quantité entre les deux, et le message d'erreur annonce alors un stock qui ne correspond plus à la tentative.",
+        "fix": "Lire la quantité dans la même transaction (SELECT sous le même `with connection`), ou documenter explicitement ce comportement dans la docstring.",
+        "evidence": "if cursor.rowcount == 0:\n    available = get_quantity(connection, sku)\n    raise InventoryError(f\"Cannot ship {units} units of {sku}: {available} in stock\")",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "tests/test_inventory.py",
+        "line": 14,
+        "problem": "Dans le test de reconnexion, `first` et `second` ne sont fermées que si les assertions passent. Un échec laisse les connexions ouvertes. Le fixture `shop` est correct car il utilise `yield`.",
+        "fix": "Utiliser `try/finally` ou un fixture qui ferme les connexions via `yield`.",
+        "evidence": "second = connect(path)\nassert get_quantity(second, \"PEN\") == 0\nsecond.close()",
+        "confidence": "high"
+      }
+    ]
+  },
+  "unverified_report": {
+    "summary": "Revue du projet inventory (/tmp/tmp6y04mnb3/inventory). Sécurité : aucune vulnérabilité confirmée (pas d'authentification, requêtes SQL paramétrées, pas de secret détecté). Tests : run_tests a exécuté la suite, 16 réussis, 0 échec, 0 erreur ; lacunes de couverture sur les cas limites de low_stock et l'ordre des résultats, et sur le contrôle des types. Qualité : le point le plus important est l'absence de validation du type de units (un flottant comme 2.5 passe et corrompt le stock) ; s'y ajoutent la gestion d'erreurs de connect, de la duplication entre receive et ship, et quelques points mineurs. Après fusion des doublons, 11 constats au total.",
+    "findings": [
+      {
+        "severity": "high",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 72,
+        "problem": "Le type de `units` n'est pas vérifié à l'exécution : `_require_positive` contrôle seulement `units <= 0`. Un appel comme `receive(conn, \"PEN\", 2.5)` passe la validation, puis SQLite stocke une valeur REAL dans la colonne INTEGER, ce qui fausse silencieusement le stock. Les tests paramétrés ne couvrent que 0 et -1, donc ce défaut n'est pas détecté.",
+        "fix": "Ajouter `if not isinstance(units, int) or isinstance(units, bool): raise InventoryError(...)` dans `_require_positive` (ou renommer la fonction en `_validate_units`), puis ajouter des tests avec 2.5 (et True) sur receive et ship, en vérifiant que la quantité reste inchangée.",
+        "evidence": "def _require_positive(units: int) -> None:\n    if units <= 0:\n        raise InventoryError(\"The number of units must be positive\")",
+        "confidence": "high"
+      },
+      {
+        "severity": "medium",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 18,
+        "problem": "Pas de gestion d'erreurs dans `connect` : une erreur SQLite à l'ouverture ou à la création du schéma (chemin invalide, fichier qui n'est pas une base) remonte en `sqlite3.Error` brut, et si `execute(SCHEMA)` échoue, la connexion déjà ouverte n'est jamais fermée.",
+        "fix": "Envelopper l'ouverture et `execute(SCHEMA)` dans un `try` ; en cas d'échec, fermer la connexion puis lever `InventoryError` avec `from error`, en cohérence avec `add_product`.",
+        "evidence": "connection = sqlite3.connect(path)\nconnection.row_factory = sqlite3.Row\nconnection.execute(SCHEMA)",
+        "confidence": "high"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 28,
+        "problem": "`if not sku or not name` accepte les chaînes composées uniquement d'espaces (\"   \"), ce qui crée des SKU invisibles et difficiles à retrouver.",
+        "fix": "Normaliser avec `sku = sku.strip()` et `name = name.strip()` avant le contrôle, puis ajouter un test avec un SKU d'espaces.",
+        "evidence": "if not sku or not name:\n    raise InventoryError(\"A product needs a SKU and a name\")",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 45,
+        "problem": "Duplication de la logique de mise à jour entre `receive` et `ship` (validation, `with connection:`, UPDATE, test de rowcount), et le message \"Unknown product\" est répété (lignes 41 et 51).",
+        "fix": "Extraire un helper privé, par exemple `_update_quantity(connection, sku, delta, condition)`, et un `_unknown_product(sku)` pour le message d'erreur.",
+        "evidence": "with connection:\n    cursor = connection.execute(\"UPDATE products SET quantity = quantity + ? WHERE sku = ?\", (units, sku))\nif cursor.rowcount == 0:\n    raise InventoryError(f\"Unknown product {sku}\")",
+        "confidence": "high"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 61,
+        "problem": "Dans `ship`, la vérification se fait en deux requêtes non atomiques : après un UPDATE sans effet, `get_quantity` relit le stock. Un autre écrivain peut modifier la quantité entre les deux, et le message d'erreur annonce alors un stock qui ne correspond plus à la tentative.",
+        "fix": "Lire la quantité dans la même transaction (SELECT sous le même `with connection`), ou documenter explicitement ce comportement dans la docstring.",
+        "evidence": "if cursor.rowcount == 0:\n    available = get_quantity(connection, sku)\n    raise InventoryError(f\"Cannot ship {units} units of {sku}: {available} in stock\")",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 49,
+        "problem": "Requêtes SQL longues sur une seule ligne (plus de 100 caractères) et aucune configuration de lint ou de formatage dans pyproject.toml pour les imposer.",
+        "fix": "Découper les appels `execute` sur plusieurs lignes, comme le fait déjà `ship`, et ajouter une section `[tool.ruff]` avec une longueur de ligne explicite dans pyproject.toml.",
+        "evidence": "cursor = connection.execute(\"UPDATE products SET quantity = quantity + ? WHERE sku = ?\", (units, sku))",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "tests/test_inventory.py",
+        "line": 14,
+        "problem": "Dans le test de reconnexion, `first` et `second` ne sont fermées que si les assertions passent. Un échec laisse les connexions ouvertes. Le fixture `shop` est correct car il utilise `yield`.",
+        "fix": "Utiliser `try/finally` ou un fixture qui ferme les connexions via `yield`.",
+        "evidence": "second = connect(path)\nassert get_quantity(second, \"PEN\") == 0\nsecond.close()",
+        "confidence": "high"
+      },
+      {
+        "severity": "low",
+        "category": "quality",
+        "file": "tests/test_inventory.py",
+        "line": 77,
+        "problem": "Dans le test de `low_stock`, la boucle utilise `sku` comme nom de produit et `units` pour le stock, ce qui rend le scénario peu lisible.",
+        "fix": "Nommer le tableau `stock_levels` et utiliser des noms de produits explicites.",
+        "evidence": "for sku, units in [(\"INK\", 5), (\"CAP\", 6)]:\n    add_product(shop, sku, sku)",
+        "confidence": "low"
+      },
+      {
+        "severity": "medium",
+        "category": "tests",
+        "file": "inventory.py",
+        "line": 66,
+        "problem": "`low_stock` n'est pas testé quand aucun produit n'est sous le seuil, sur une base vide, ni avec un seuil négatif. Le seul cas testé est un seuil inclus avec des produits présents.",
+        "fix": "Ajouter un test `assert low_stock(shop, -1) == []` et un test sur base vide.",
+        "evidence": "rows = connection.execute(\"SELECT sku FROM products WHERE quantity <= ? ORDER BY sku\", (threshold,))",
+        "confidence": "high"
+      },
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "inventory.py",
+        "line": 20,
+        "problem": "`connect` n'est testé que via la persistance. Rien ne vérifie que `row_factory` est bien `sqlite3.Row`, alors que l'accès `row[\"quantity\"]` en dépend.",
+        "fix": "Ajouter un test qui vérifie `connect(\":memory:\").row_factory is sqlite3.Row`.",
+        "evidence": "connection.row_factory = sqlite3.Row",
+        "confidence": "medium"
+      },
+      {
+        "severity": "low",
+        "category": "tests",
+        "file": "tests/test_inventory.py",
+        "line": 76,
+        "problem": "Le test `low_stock` ne prouve pas le tri alphabétique : les SKU sont insérés dans l'ordre alphabétique, et le cas de plusieurs produits exactement au seuil n'est pas couvert.",
+        "fix": "Insérer les SKU dans un ordre non alphabétique (par exemple \"ZIP\" avant \"INK\") et vérifier l'ordre renvoyé.",
+        "evidence": "assert low_stock(shop, 5) == [\"INK\", \"PEN\"]",
+        "confidence": "medium"
+      }
+    ]
+  },
+  "rejected": [
+    {
+      "finding": {
+        "severity": "low",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 45,
+        "problem": "Duplication de la logique de mise à jour entre `receive` et `ship` (validation, `with connection:`, UPDATE, test de rowcount), et le message \"Unknown product\" est répété (lignes 41 et 51).",
+        "fix": "Extraire un helper privé, par exemple `_update_quantity(connection, sku, delta, condition)`, et un `_unknown_product(sku)` pour le message d'erreur.",
+        "evidence": "with connection:\n    cursor = connection.execute(\"UPDATE products SET quantity = quantity + ? WHERE sku = ?\", (units, sku))\nif cursor.rowcount == 0:\n    raise InventoryError(f\"Unknown product {sku}\")",
+        "confidence": "high"
+      },
+      "reason": "La duplication de deux lignes entre `receive` et `ship` relève du style et n'a pas d'effet concret sur le comportement."
+    },
+    {
+      "finding": {
+        "severity": "low",
+        "category": "quality",
+        "file": "inventory.py",
+        "line": 49,
+        "problem": "Requêtes SQL longues sur une seule ligne (plus de 100 caractères) et aucune configuration de lint ou de formatage dans pyproject.toml pour les imposer.",
+        "fix": "Découper les appels `execute` sur plusieurs lignes, comme le fait déjà `ship`, et ajouter une section `[tool.ruff]` avec une longueur de ligne explicite dans pyproject.toml.",
+        "evidence": "cursor = connection.execute(\"UPDATE products SET quantity = quantity + ? WHERE sku = ?\", (units, sku))",
+        "confidence": "medium"
+      },
+      "reason": "La ligne fait environ 111 caractères, mais une longueur de ligne sans configuration de lint est une préférence de style sans effet fonctionnel."
+    },
+    {
+      "finding": {
+        "severity": "low",
+        "category": "quality",
+        "file": "tests/test_inventory.py",
+        "line": 77,
+        "problem": "Dans le test de `low_stock`, la boucle utilise `sku` comme nom de produit et `units` pour le stock, ce qui rend le scénario peu lisible.",
+        "fix": "Nommer le tableau `stock_levels` et utiliser des noms de produits explicites.",
+        "evidence": "for sku, units in [(\"INK\", 5), (\"CAP\", 6)]:\n    add_product(shop, sku, sku)",
+        "confidence": "low"
+      },
+      "reason": "Le nommage de la boucle dans le test est une question de lisibilité, sans conséquence sur la justesse du test."
+    },
+    {
+      "finding": {
+        "severity": "medium",
+        "category": "tests",
+        "file": "inventory.py",
+        "line": 66,
+        "problem": "`low_stock` n'est pas testé quand aucun produit n'est sous le seuil, sur une base vide, ni avec un seuil négatif. Le seul cas testé est un seuil inclus avec des produits présents.",
+        "fix": "Ajouter un test `assert low_stock(shop, -1) == []` et un test sur base vide.",
+        "evidence": "rows = connection.execute(\"SELECT sku FROM products WHERE quantity <= ? ORDER BY sku\", (threshold,))",
+        "confidence": "high"
+      },
+      "reason": "`low_stock` a bien un test dans tests/test_inventory.py, donc ce n'est pas un test absent ; les cas limites manquants relèvent d'une simple suggestion de couverture."
+    },
+    {
+      "finding": {
+        "severity": "low",
+        "category": "tests",
+        "file": "inventory.py",
+        "line": 20,
+        "problem": "`connect` n'est testé que via la persistance. Rien ne vérifie que `row_factory` est bien `sqlite3.Row`, alors que l'accès `row[\"quantity\"]` en dépend.",
+        "fix": "Ajouter un test qui vérifie `connect(\":memory:\").row_factory is sqlite3.Row`.",
+        "evidence": "connection.row_factory = sqlite3.Row",
+        "confidence": "medium"
+      },
+      "reason": "`row_factory` est déjà exercé indirectement par `get_quantity`, qui utilise `row[\"quantity\"]` dans plusieurs tests et échouerait sans `sqlite3.Row`."
+    },
+    {
+      "finding": {
+        "severity": "low",
+        "category": "tests",
+        "file": "tests/test_inventory.py",
+        "line": 76,
+        "problem": "Le test `low_stock` ne prouve pas le tri alphabétique : les SKU sont insérés dans l'ordre alphabétique, et le cas de plusieurs produits exactement au seuil n'est pas couvert.",
+        "fix": "Insérer les SKU dans un ordre non alphabétique (par exemple \"ZIP\" avant \"INK\") et vérifier l'ordre renvoyé.",
+        "evidence": "assert low_stock(shop, 5) == [\"INK\", \"PEN\"]",
+        "confidence": "medium"
+      },
+      "reason": "L'affirmation est fausse : PEN est inséré en premier, puis INK et CAP, donc l'ordre d'insertion n'est pas alphabétique et le test prouve bien le tri."
+    }
+  ],
+  "verifier_cost_usd": 0.00361258,
+  "unverified_cost_usd": 0.01155331,
+  "unverified_duration_s": 44
+}

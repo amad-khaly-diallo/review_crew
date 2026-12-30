@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections import defaultdict
 from functools import partial
 from pathlib import Path
@@ -28,6 +29,7 @@ from review_crew.options import review_question, solo_options, team_options
 from review_crew.permissions import allow_tests
 from review_crew.report import Report
 from review_crew.tools import DEFAULT_TEST_ENV
+from review_crew.verify import verify
 
 CASES_DIR = Path(__file__).resolve().parent / "cases"
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
@@ -37,7 +39,9 @@ CONFIGS = {
     "team": team_options,
     "solo": solo_options,
     "team-sonnet-quality": partial(team_options, config=ProjectConfig(models=Models(quality_reviewer="sonnet"))),
+    "team-verified": team_options,  # then the verifier rereads the report of the team
 }
+VERIFIED = {"team-verified"}
 QUESTIONS = {"solo": "Review the project. Run the test suite with run_tests."}
 MAX_BUDGET_USD = ProjectConfig().budget_usd
 
@@ -107,8 +111,31 @@ async def review(config: str, project: Path) -> dict:
         await client.query(QUESTIONS.get(config) or review_question())
         async for message in client.receive_response():
             if isinstance(message, ResultMessage):
-                return to_record(message)
-    raise RuntimeError("the review ended without a result")
+                record = to_record(message)
+                break
+        else:
+            raise RuntimeError("the review ended without a result")
+    if config in VERIFIED and record["report"] is not None:
+        record = await add_verification(record, project)
+    return record
+
+
+async def add_verification(record: dict, project: Path) -> dict:
+    """Keep the report of the team, so that both reports of the same review can be compared."""
+    started = time.monotonic()
+    verification = await verify(Report.model_validate(record["report"]), project)
+    if not verification.ok:
+        raise RuntimeError("the verifier gave no usable answer")
+    return record | {
+        "report": verification.report.model_dump(),
+        "unverified_report": record["report"],
+        "rejected": [{"finding": f.model_dump(), "reason": reason} for f, reason in verification.rejected],
+        "cost_usd": (record["cost_usd"] or 0) + (verification.cost_usd or 0),
+        "verifier_cost_usd": verification.cost_usd,
+        "unverified_cost_usd": record["cost_usd"],
+        "unverified_duration_s": record["duration_s"],
+        "duration_s": record["duration_s"] + round(time.monotonic() - started),
+    }
 
 
 def to_record(message: ResultMessage) -> dict:
@@ -207,7 +234,20 @@ def summarize(records: list[dict], cases: dict[str, dict]) -> str:
 
 
 def load_results() -> list[dict]:
-    return [json.loads(path.read_text(encoding="utf-8")) for path in sorted(RESULTS_DIR.glob("*/*.json"))]
+    records = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(RESULTS_DIR.glob("*/*.json"))]
+    # The report before the verifier is shown as its own configuration, measured on the same reviews
+    before = [
+        record
+        | {
+            "config": f"{record['config']} (avant)",
+            "report": record["unverified_report"],
+            "cost_usd": record["unverified_cost_usd"],
+            "duration_s": record["unverified_duration_s"],
+        }
+        for record in records
+        if "unverified_report" in record
+    ]
+    return records + before
 
 
 # --- Command line ------------------------------------------------------------
@@ -237,7 +277,9 @@ def main() -> int:
     planned = [(cfg, case, run) for cfg in args.configs for case in args.cases for run in range(1, args.runs + 1)]
     todo = [item for item in planned if not result_path(*item).exists()]
     print(f"{len(todo)} reviews to run, {len(planned) - len(todo)} already saved.")
-    print(f"Maximum cost: about ${len(todo) * MAX_BUDGET_USD:.2f} (${MAX_BUDGET_USD:.2f} per review).")
+    # The verifier has its own budget, as large as the review's
+    passes = sum(2 if config in VERIFIED else 1 for config, _, _ in todo)
+    print(f"Maximum cost: about ${passes * MAX_BUDGET_USD:.2f} (${MAX_BUDGET_USD:.2f} per pass).")
     if not args.yes:
         print("Nothing was run. Add --yes to start.")
         return 0

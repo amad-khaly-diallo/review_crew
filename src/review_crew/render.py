@@ -39,10 +39,12 @@ def escape(text: str) -> str:
     return "`".join(parts)
 
 
-def to_markdown(report: Report) -> str:
+def to_markdown(report: Report, rejected: int = 0) -> str:
     lines = [COMMENT_MARKER, "## review-crew", "", escape(report.summary), ""]
     if not report.findings:
         lines.append("Aucun problème signalé.")
+    if rejected:
+        lines += [f"_{rejected} problème(s) écarté(s) par le vérificateur, faute de preuve dans le code._", ""]
     for finding in sorted_findings(report):
         place = location(finding).replace("`", "")
         lines.append(f"- **{finding.severity}** ({finding.category}) `{place}` : {escape(finding.problem)}")

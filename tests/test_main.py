@@ -3,7 +3,7 @@ import json
 import pytest
 from claude_agent_sdk import ResultMessage
 
-from review_crew import main
+from review_crew import main, verify
 from review_crew.changes import Changes
 from review_crew.config import ProjectConfig
 from review_crew.permissions import allow_tests, ask_before_running, refuse_tests
@@ -17,9 +17,9 @@ def agent(monkeypatch):
     """Replace the paid review and record how it was called."""
     calls = {"report": Report(summary="ok", findings=[HIGH])}
 
-    async def fake(options, question, changes, interactive):
-        calls.update(options=options, question=question, interactive=interactive)
-        return calls["report"]
+    async def fake(options, question, changes, interactive, verifier=None):
+        calls.update(options=options, question=question, interactive=interactive, verifier=verifier)
+        return calls["report"], 0
 
     monkeypatch.setattr(main, "run_agent", fake)
     return calls
@@ -111,6 +111,8 @@ def client(monkeypatch, tmp_path):
             yield ResultMessage(**values, session_id="abc")
 
     monkeypatch.setattr(main, "ClaudeSDKClient", FakeClient)
+    # The verifier gets the same answer, which holds no verdict: it keeps the report as it is
+    monkeypatch.setattr(verify, "ClaudeSDKClient", FakeClient)
     monkeypatch.setattr(main, "REPORTS_DIR", tmp_path / "reports")
     return values
 
@@ -137,3 +139,13 @@ def test_a_whole_ci_review(client, tmp_path, monkeypatch, capsys):
 def test_a_review_without_a_valid_report_fails(client, tmp_path, changes):
     client.update(changes)
     assert main.run([str(tmp_path), "--ci"]) == 2
+
+
+def test_verifier_runs_unless_turned_off(agent, tmp_path):
+    main.run([str(tmp_path), "--ci"])
+    assert agent["verifier"] is not None
+    main.run([str(tmp_path), "--ci", "--no-verify"])
+    assert agent["verifier"] is None
+    (tmp_path / ".review-crew.toml").write_text("verify = false\n", encoding="utf-8")
+    main.run([str(tmp_path), "--ci"])
+    assert agent["verifier"] is None

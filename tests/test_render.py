@@ -56,3 +56,8 @@ def test_text_report():
     lines = render.to_text(report("low", "high")).splitlines()
     assert lines[:2] == ["Résumé", "[high] (quality) high.py:3"]
     assert lines[3] == "  Fix: Corriger"
+
+
+def test_markdown_tells_how_many_findings_the_verifier_rejected():
+    assert "2 problème(s) écarté(s)" in render.to_markdown(report("low"), rejected=2)
+    assert "écarté" not in render.to_markdown(report("low"))

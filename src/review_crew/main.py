@@ -1,7 +1,9 @@
 import argparse
 import asyncio
 import sys
+from collections.abc import Awaitable, Callable
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, ResultMessage, TextBlock
@@ -13,6 +15,7 @@ from review_crew.options import review_question, team_options
 from review_crew.permissions import allow_tests, ask_before_running, refuse_tests
 from review_crew.render import SEVERITIES, reaches, to_markdown, to_text
 from review_crew.report import Report
+from review_crew.verify import Verification, verify
 
 REPORTS_DIR = Path(__file__).resolve().parents[2] / "reports"
 
@@ -65,10 +68,17 @@ async def answer_questions(client: ClaudeSDKClient) -> None:
 
 
 async def run_agent(
-    options: ClaudeAgentOptions, question: str | None, changes: Changes | None, interactive: bool
-) -> Report | None:
-    """Run a review, unless `question` is None, then answer the user's questions if `interactive`."""
-    report = None
+    options: ClaudeAgentOptions,
+    question: str | None,
+    changes: Changes | None,
+    interactive: bool,
+    verifier: Callable[[Report], Awaitable[Verification]] | None = None,
+) -> tuple[Report | None, int]:
+    """Run a review, unless `question` is None, then answer the user's questions if `interactive`.
+
+    Return the report and how many findings the verifier rejected.
+    """
+    report, rejected = None, 0
     async with ClaudeSDKClient(options=options) as client:
         if question is not None:
             report = await run_review(client, question)
@@ -77,11 +87,18 @@ async def run_agent(
                 report = keep_changed_files(report, changes)
                 if len(report.findings) < total:
                     print(f"{total - len(report.findings)} findings outside the changes dropped.", file=sys.stderr)
+            if report and verifier:
+                verification = await verifier(report)
+                report, rejected = verification.report, len(verification.rejected)
+                for finding, reason in verification.rejected:
+                    print(f"Rejected by the verifier: {finding.file}:{finding.line} {reason}", file=sys.stderr)
+                if verification.cost_usd is not None:
+                    print(f"Verifier cost: ${verification.cost_usd:.3f}", file=sys.stderr)
             if report:
                 print(to_text(report))
         if interactive:
             await answer_questions(client)
-    return report
+    return report, rejected
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -98,6 +115,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--fail-on", choices=SEVERITIES, help="lowest blocking severity with --ci (default: high)")
     parser.add_argument(
         "--allow-tests", action="store_true", help="run the project's tests without asking: only for code you trust"
+    )
+    parser.add_argument(
+        "--no-verify", action="store_true", help="skip the verifier that rereads the code of each finding"
     )
     parser.add_argument("--markdown", metavar="FILE", type=Path, help="also write the report as a GitHub comment")
     args = parser.parse_args(argv)
@@ -120,6 +140,7 @@ def run(argv: list[str] | None = None) -> int:
         print(f"Error: {error}", file=sys.stderr)
         return EXIT_ERROR
 
+    rejected = 0
     if changes and not changes.files:
         report = Report(summary=f"Aucun fichier à relire depuis {changes.base}.", findings=[])
         print(report.summary)
@@ -131,10 +152,11 @@ def run(argv: list[str] | None = None) -> int:
             permission = ask_before_running if can_run_tests else refuse_tests
         options = team_options(args.target, permission, args.resume, config, changes)
         question = None if args.resume else review_question(changes, run_tests=can_run_tests)
-        report = asyncio.run(run_agent(options, question, changes, interactive=not args.ci))
+        verifier = partial(verify, target=args.target, config=config) if config.verify and not args.no_verify else None
+        report, rejected = asyncio.run(run_agent(options, question, changes, not args.ci, verifier))
 
     if report and args.markdown:
-        args.markdown.write_text(to_markdown(report), encoding="utf-8")
+        args.markdown.write_text(to_markdown(report, rejected), encoding="utf-8")
     if not args.ci:
         return EXIT_OK
     if report is None:

@@ -129,3 +129,40 @@ def test_options_of_each_configuration(tmp_path):
     stronger = run.CONFIGS["team-sonnet-quality"](tmp_path)
     assert stronger.agents["quality_reviewer"].model == "sonnet"
     assert team.agents["quality_reviewer"].model == "haiku"
+
+
+def test_verified_reviews_keep_the_report_before_the_verifier(monkeypatch, tmp_path):
+    from review_crew.report import Report
+    from review_crew.verify import Verification
+
+    sqli = finding("db.py", "security", "injection SQL")
+    noise = finding("x.py", "quality", "nom flou")
+    team_report = {"summary": "", "findings": [sqli, noise]}
+
+    async def fake_verify(report, project):
+        kept = Report.model_validate({"summary": "", "findings": [sqli]})
+        return Verification(kept, [(report.findings[1], "faux")], cost_usd=0.05)
+
+    monkeypatch.setattr(run, "verify", fake_verify)
+    verified = asyncio.run(run.add_verification(record(team_report), tmp_path))
+    assert verified["cost_usd"] == pytest.approx(0.25)
+    assert verified["rejected"][0]["reason"] == "faux"
+
+    (tmp_path / "team-verified").mkdir()
+    saved = verified | {"config": "team-verified", "run": 1}
+    (tmp_path / "team-verified" / "shop-1.json").write_text(run.json.dumps(saved), encoding="utf-8")
+    monkeypatch.setattr(run, "RESULTS_DIR", tmp_path)
+    records = {r["config"]: r for r in run.load_results()}
+    assert records["team-verified (avant)"]["cost_usd"] == 0.2
+    assert [run.measure(records[c], [BUG])[2] for c in ("team-verified (avant)", "team-verified")] == [1, 0]
+
+
+def test_a_verifier_without_answer_is_not_saved(monkeypatch, tmp_path):
+    from review_crew.verify import Verification
+
+    async def broken_verify(report, project):
+        return Verification(report, ok=False)
+
+    monkeypatch.setattr(run, "verify", broken_verify)
+    with pytest.raises(RuntimeError, match="verifier"):
+        asyncio.run(run.add_verification(record({"summary": "", "findings": []}), tmp_path))
