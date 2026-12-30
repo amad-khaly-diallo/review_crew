@@ -1,8 +1,10 @@
 [project]
 name = "review-crew"
 version = "0.1.0"
-description = "Add your description here"
+description = "A team of read-only Claude agents that reviews a Python project or a pull request"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "amad-khaly-diallo", email = "khalyamad.d@gmail.com" }
 ]

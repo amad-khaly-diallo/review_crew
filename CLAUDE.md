@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A learning project built on the Claude Agent SDK for Python: a lead agent and three subagents review a Python project read-only and return a severity-ranked report. The README (in French) is the detailed reference, including known limitations; keep it in sync when behaviour changes. Code, comments and agent prompts are mostly in English; report text (`summary`, `problem`, `fix`) is generated in French.
+A learning project built on the Claude Agent SDK for Python: a lead agent and three subagents review a Python project read-only and return a severity-ranked report. `README.fr.md` is the detailed reference, including known limitations; `README.md` is a shorter English version, and `docs/lessons.md` records failures, choices and costs. Keep all three in sync when behaviour or measured results change. Code, comments and agent prompts are mostly in English; report text (`summary`, `problem`, `fix`) is generated in French.
 
 ## Commands
 
